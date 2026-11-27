@@ -4,9 +4,13 @@ import {
   PRINT_HOST,
   chooseFiles,
   click,
+  fireTokenRenewal,
+  getAuthState,
   getCalls,
   getPopup,
   getStorage,
+  liveTokenRenewals,
+  moveWidget,
   openPrinting,
   formBody,
   pause,
@@ -665,5 +669,314 @@ describe('ezp-printing sign-in, without a token provider (e2e)', () => {
     await call(page, 'logOut')
 
     expect(await call<boolean>(page, 'checkAuth')).toBe(false)
+  })
+})
+
+/**
+ * What the widget shows now: the print options, the sign-in step's processing
+ * status, one of its dialogs (by instance), or nothing.
+ */
+const shownNow = (page: E2EPage): Promise<string> =>
+  page.evaluate(() => {
+    const root = document.querySelector('ezp-printing')!.shadowRoot!
+    if (root.querySelector('ezp-printer-selection')) return 'print-options'
+    const auth = root.querySelector('ezp-auth')?.shadowRoot
+    if (!auth) return 'nothing'
+    if (auth.querySelector('ezp-status')) return 'status'
+    const dialog = auth.querySelector('ezp-dialog') as any
+    return dialog ? `dialog:${dialog.instance}` : 'nothing'
+  })
+
+/** Wait up to `timeout` ms for `wanted` to show, and say what shows then. */
+async function shownWithin(page: E2EPage, wanted: string, timeout = 5000): Promise<string> {
+  const deadline = Date.now() + timeout
+  let shown = await shownNow(page)
+  while (shown !== wanted && Date.now() < deadline) {
+    await pause(100)
+    shown = await shownNow(page)
+  }
+  return shown
+}
+
+describe('ezp-printing signed in some other way during the sign-in step (e2e)', () => {
+  afterAll(removeFiles)
+
+  /** trigger="custom" with hidelogin, the provider has no token: the login dialog. */
+  async function customLoginDialog(): Promise<E2EPage> {
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      tokenProvider: { answer: null },
+      printers: [PRINTERS[0]],
+      attrs: { trigger: 'custom', hidelogin: true, ...byUrl },
+    })
+    await call(page, 'open')
+    await waitForInstance(page, 'ezp-dialog', 'login')
+    await allAnswered(page)
+    return page
+  }
+
+  /** The print options, loaded with the host's token, reached once and without a pop-up of their own. */
+  async function expectPrintOptionsWithHostToken(page: E2EPage, opens = 0): Promise<void> {
+    expect(await shownWithin(page, 'print-options')).toBe('print-options')
+    await waitForPrintOptions(page)
+    await allAnswered(page)
+    expect((await getPopup(page)).opens).toBe(opens)
+    const printers = await getCalls(page, 'GetPrinter')
+    expect(printers.map((made) => made.headers.authorization)).toEqual([`Bearer ${HOST_TOKEN}`])
+  }
+
+  it('trigger="custom" with hidelogin moves on when the 30-minute renewal brings a token', async () => {
+    const page = await customLoginDialog()
+    const successes = await page.spyOnEvent('authSuccess')
+
+    // Say the host's user signs in on the host page while the dialog is up.
+    await setProvider(page, { answer: HOST_TOKEN })
+    expect(await fireTokenRenewal(page)).toBe(1)
+
+    await expectPrintOptionsWithHostToken(page)
+    expect(successes).toHaveReceivedEventTimes(1)
+  })
+
+  it('trigger="custom" with hidelogin moves on when the host sets a provider that has a token', async () => {
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      printers: [PRINTERS[0]],
+      attrs: { trigger: 'custom', hidelogin: true, ...byUrl },
+    })
+    await call(page, 'open')
+    await waitForInstance(page, 'ezp-dialog', 'login')
+
+    await page.$eval(
+      'ezp-printing',
+      (el: any, token) => (el.tokenProvider = () => Promise.resolve(token)),
+      HOST_TOKEN,
+    )
+
+    await expectPrintOptionsWithHostToken(page)
+  })
+
+  it('trigger="custom" with hidelogin moves on when the host calls checkAuth()', async () => {
+    const page = await customLoginDialog()
+
+    await setProvider(page, { answer: HOST_TOKEN })
+    expect(await call<boolean>(page, 'checkAuth')).toBe(true)
+
+    await expectPrintOptionsWithHostToken(page)
+  })
+
+  it('closes the sign-in pop-up it opened, and a code from it afterwards changes nothing', async () => {
+    const page = await customLoginDialog()
+    const successes = await page.spyOnEvent('authSuccess')
+    await click(page, DIALOG_ACTION)
+    expect((await getPopup(page)).opens).toBe(1)
+
+    await setProvider(page, { answer: HOST_TOKEN })
+    expect(await fireTokenRenewal(page)).toBe(1)
+
+    await expectPrintOptionsWithHostToken(page, 1)
+    expect((await getPopup(page)).closes).toBe(1)
+
+    // The user finished signing in there all the same.
+    await postAuthCode(page)
+    await pause(500)
+    await allAnswered(page)
+    expect(await getCalls(page, 'AccessToken')).toEqual([])
+    expect(await getCalls(page, 'GetPrinter')).toHaveLength(1)
+    expect(successes).toHaveReceivedEventTimes(1)
+  })
+
+  it('trigger="file" with hidelogin moves on from the sign-in status with the pop-up open', async () => {
+    // No provider when "Continue" is pressed: the pop-up opens straight away.
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      printers: [PRINTERS[0]],
+      attrs: { hidelogin: true },
+    })
+    await continueWith(page)
+    await page.waitForFunction(() => (window as any).__ezpMock.popupOpens > 0)
+    await page.waitForChanges()
+    expect(await shownNow(page)).toBe('status')
+
+    await page.$eval(
+      'ezp-printing',
+      (el: any, token) => (el.tokenProvider = () => Promise.resolve(token)),
+      HOST_TOKEN,
+    )
+
+    await expectPrintOptionsWithHostToken(page, 1)
+    expect((await getPopup(page)).closes).toBe(1)
+  })
+
+  it('trigger="file" with hidelogin moves on from the dialog that asks for a click', async () => {
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      tokenProvider: { answer: null },
+      printers: [PRINTERS[0]],
+      attrs: { hidelogin: true },
+    })
+    // The flow has to wait for the provider, so the dialog asks for a click.
+    await setProvider(page, { hold: true })
+    const asked = await providerCalls(page)
+    await continueWith(page)
+    await waitForProviderCall(page, asked + 1)
+    await setProvider(page, { hold: false })
+    await releaseProvider(page)
+    await waitForInstance(page, 'ezp-dialog', 'login')
+
+    await setProvider(page, { answer: HOST_TOKEN })
+    expect(await fireTokenRenewal(page)).toBe(1)
+
+    await expectPrintOptionsWithHostToken(page)
+  })
+
+  it('stays on the dialog while a code from the host is still to be exchanged', async () => {
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      tokenProvider: { answer: null },
+      printers: [PRINTERS[0]],
+      failing: ['AccessToken'],
+      attrs: { trigger: 'custom', hidelogin: true, code: 'valid-code', ...byUrl },
+    })
+    await call(page, 'open')
+    await waitForCall(page, 'AccessToken')
+    await waitForInstance(page, 'ezp-dialog', 'login')
+
+    // The code may be for another account than the host's: it still decides.
+    await setProvider(page, { answer: HOST_TOKEN })
+    expect(await fireTokenRenewal(page)).toBe(1)
+    await allAnswered(page)
+    await pause(500)
+
+    expect(await shownNow(page)).toBe('dialog:login')
+    expect(await getCalls(page, 'GetPrinter')).toEqual([])
+  })
+})
+
+describe('ezp-printing moved to another parent (e2e)', () => {
+  afterAll(removeFiles)
+
+  /** Signed in through the provider, with one 30-minute renewal running. */
+  async function signedInThroughProvider(attrs: Record<string, string | boolean> = {}) {
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      tokenProvider: { answer: HOST_TOKEN },
+      printers: [PRINTERS[0]],
+      attrs: { hidelogin: true, ...attrs },
+    })
+    await allAnswered(page)
+    expect(await getAuthState(page)).toEqual({ isAuthorized: true, accessToken: HOST_TOKEN })
+    expect(await liveTokenRenewals(page)).toBe(1)
+    return page
+  }
+
+  /** The requests made with a bearer token since `from`, as `<route> <authorization>`. */
+  const requestsSince = async (page: E2EPage, from: number): Promise<string[]> =>
+    (await getCalls(page))
+      .slice(from)
+      .filter((made) => !['AccessToken', 'Revoke', 'BlobUpload'].includes(made.route))
+      .map((made) => `${made.route} ${made.headers.authorization}`)
+
+  it('stays signed in through the move, and checks the session again', async () => {
+    const page = await signedInThroughProvider({ trigger: 'custom', ...byUrl })
+    await setProvider(page, { hold: true })
+    const asked = await providerCalls(page)
+    const sent = (await getCalls(page)).length
+
+    await moveWidget(page)
+
+    expect(await getAuthState(page)).toEqual({ isAuthorized: true, accessToken: HOST_TOKEN })
+    await waitForProviderCall(page, asked + 1)
+    await setProvider(page, { hold: false })
+    await releaseProvider(page)
+    await allAnswered(page)
+    expect(await requestsSince(page, sent)).toEqual([`GetConfiguration Bearer ${HOST_TOKEN}`])
+    expect(await getAuthState(page)).toEqual({ isAuthorized: true, accessToken: HOST_TOKEN })
+  })
+
+  it('keeps asking the provider every 30 minutes after the move', async () => {
+    const page = await signedInThroughProvider({ trigger: 'custom', ...byUrl })
+
+    await moveWidget(page)
+    await allAnswered(page)
+
+    expect(await liveTokenRenewals(page)).toBe(1)
+    const asked = await providerCalls(page)
+    expect(await fireTokenRenewal(page)).toBe(1)
+    await waitForProviderCall(page, asked + 1)
+  })
+
+  it('checks the session again when it is taken off the page and put back later', async () => {
+    const page = await signedInThroughProvider({ trigger: 'custom', ...byUrl })
+
+    await page.evaluate(() => {
+      const element = document.querySelector('ezp-printing')!
+      ;(window as any).__ezpDetached = element
+      element.remove()
+    })
+    // Off the page, the provider and its token are gone.
+    expect(await getAuthState(page)).toEqual({ isAuthorized: false, accessToken: '' })
+    expect(await liveTokenRenewals(page)).toBe(0)
+
+    await page.evaluate(() => document.body.appendChild((window as any).__ezpDetached))
+    await page.waitForChanges()
+    await allAnswered(page)
+
+    expect(await getAuthState(page)).toEqual({ isAuthorized: true, accessToken: HOST_TOKEN })
+    expect(await liveTokenRenewals(page)).toBe(1)
+  })
+
+  it.each([
+    ['moved in one go', false],
+    ['taken off the page and put back later', true],
+  ])(
+    'still prints when %s while the print options are open, with a provider slow to answer',
+    async (_, putBackLater) => {
+      const page = await signedInThroughProvider()
+      await continueWith(page)
+      await waitForPrintOptions(page)
+      await allAnswered(page)
+      const sent = (await getCalls(page)).length
+
+      await setProvider(page, { hold: true })
+      if (putBackLater) {
+        await page.evaluate(() => {
+          const element = document.querySelector('ezp-printing')!
+          element.remove()
+          setTimeout(() => document.body.appendChild(element), 300)
+        })
+        await pause(300)
+      } else {
+        await moveWidget(page)
+      }
+      // The host takes 1.5 s to answer, say for a silent refresh.
+      await pause(1500)
+      await setProvider(page, { hold: false })
+      await releaseProvider(page)
+      await allAnswered(page)
+
+      await waitForPrintOptions(page)
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'print-success', 15000)
+      const requests = await requestsSince(page, sent)
+      requests.forEach((made) => expect(made).toMatch(new RegExp(` Bearer ${HOST_TOKEN}$`)))
+    },
+  )
+
+  it('keeps refreshing a session of its own every 30 minutes after the move, without a provider', async () => {
+    const page = await openPrinting({
+      signedIn: true,
+      printers: [PRINTERS[0]],
+      attrs: { trigger: 'custom', hidelogin: true, ...byUrl },
+    })
+    await allAnswered(page)
+    expect(await liveTokenRenewals(page)).toBe(1)
+
+    await moveWidget(page)
+    await allAnswered(page)
+
+    expect(await liveTokenRenewals(page)).toBe(1)
+    const grants = (await getCalls(page, 'AccessToken')).length
+    expect(await fireTokenRenewal(page)).toBe(1)
+    await waitForCall(page, 'AccessToken', grants + 1)
   })
 })
