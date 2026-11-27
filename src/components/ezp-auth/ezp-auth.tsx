@@ -80,11 +80,13 @@ export class EzpAuth {
       this.listenStatusCancel()
       return
     }
+    this.settled = true
     this.authCancel.emit()
   }
 
   @Listen('statusCancel')
   listenStatusCancel() {
+    this.settled = true
     // Cancelling sign-in from the file trigger aborts the whole flow and clears
     // the selected files (parity with the pre-redesign Cancel button). The button
     // trigger has no pending selection, so it just closes the auth dialog.
@@ -100,23 +102,64 @@ export class EzpAuth {
   private unsubscribeLanguage?: () => void
   /** Taken off the page, e.g. cancelled while the session check was running. */
   private removed = false
+  /**
+   * True once `decide()` has asked the user to sign in, or let them through.
+   * From then on, a session that appears some other way moves the flow on.
+   */
+  private decided = false
+  /** True once the flow has moved on or been cancelled: nothing more is emitted. */
+  private settled = false
+  private unsubscribeSession?: () => void
 
   connectedCallback() {
     this.removed = false
     this.unsubscribeLanguage = subscribeToLanguageChange(this)
+    this.unsubscribeSession = authStore.onChange('isAuthorized', (signedIn) => {
+      // After the change is through: it is made in the middle of a renewal
+      // or a token exchange, which may still have more to do.
+      if (signedIn) Promise.resolve().then(() => this.signedInMeanwhile())
+    })
   }
 
   disconnectedCallback() {
     this.removed = true
     this.unsubscribeLanguage?.()
+    this.unsubscribeSession?.()
     // Don't leave the message listener behind when the component is removed.
     window.removeEventListener('message', this.receiveMessage)
   }
 
+  /**
+   * The widget became signed in while the user was being asked to: the
+   * 30-minute renewal, a new `tokenProvider` or the host's `checkAuth()`
+   * found a session. Nothing is left to sign in to, so the flow moves on,
+   * as `decide()` would have had the session been there before. A host code
+   * that is still to be exchanged holds this too, as it holds `decide()`: it
+   * may be for another account.
+   */
+  private signedInMeanwhile() {
+    if (!this.decided || this.removed || this.codeExchangePending) return
+    if (authStore.state.isAuthorized) this.moveOn()
+  }
+
+  /**
+   * On to the print step, once. A sign-in pop-up that is still open is closed:
+   * the session is there, and signing in there as well could only end in a
+   * code that nobody exchanges, possibly for another account.
+   */
+  private moveOn() {
+    if (this.settled) return
+    this.settled = true
+    window.removeEventListener('message', this.receiveMessage)
+    if (this.oauthPopupWindow && !this.oauthPopupWindow.closed) this.oauthPopupWindow.close()
+    this.oauthPopupWindow = null
+    this.authCancel.emit()
+    this.authSuccess.emit()
+  }
+
   openSignInWindow(url: string, name: string) {
     if (authStore.state.isAuthorized) {
-      this.authCancel.emit()
-      this.authSuccess.emit()
+      this.moveOn()
       return
     }
 
@@ -267,8 +310,7 @@ export class EzpAuth {
       )
       return outcome
     }
-    this.authCancel.emit()
-    this.authSuccess.emit()
+    this.moveOn()
     return outcome
   }
 
@@ -342,8 +384,7 @@ export class EzpAuth {
       // one (someone else signed in through the host on this browser), and
       // must replace it rather than print as the previous user.
       if (authStore.state.isAuthorized && this.code === authStore.state.exchangedCode) {
-        this.authCancel.emit()
-        this.authSuccess.emit()
+        this.moveOn()
         return
       }
       // On success the events are out; nothing below applies any more (and the
@@ -356,6 +397,7 @@ export class EzpAuth {
       await this.auth.generateCodeChallenge(authStore.state.codeVerifier)
       this.auth.buildAuthURI()
     }
+    this.decided = true
 
     // An unsettled host code holds everything here: no automatic pass on a
     // stored session, no popup. The dialog is shown; "Sign in" retries.
@@ -367,8 +409,7 @@ export class EzpAuth {
         // print options, whatever the trigger. Mirrors the authorized branch of
         // openSignInWindow (authURI isn't built when already authorized, so we
         // can't call it here).
-        this.authCancel.emit()
-        this.authSuccess.emit()
+        this.moveOn()
       } else if (this.trigger === 'button' || this.trigger === 'file') {
         // Not signed in: trigger sign-in directly so the "Continue to print
         // options" click leads to sign-in, without an extra confirmation button.

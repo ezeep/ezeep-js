@@ -34,7 +34,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 - [src/components/ezp-status/ezp-status.spec.tsx](src/components/ezp-status/ezp-status.spec.tsx)
   — conditional rendering + event payloads (`newSpecPage`).
 
-**E2E tests (243):** real headless Chromium, real components/services/stores,
+**E2E tests (256):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
@@ -60,8 +60,12 @@ faked network (see [E2E harness](#e2e-harness)).
   on the next flow, which 401s ask for a new one, setting and removing the provider, `logOut`,
   and `hidelogin` with `trigger="custom"`. Also a token the API rejects (the
   provider is told, the widget's own session or a fresh token takes over, a
-  sign-in through the pop-up sticks, the session check retries once) and a
-  provider withdrawn or replaced while the flow's session check is out.
+  sign-in through the pop-up sticks, the session check retries once), a
+  provider withdrawn or replaced while the flow's session check is out, a
+  session that turns up while the sign-in step waits (the flow moves on once,
+  an open pop-up is closed, a host `code` still to be exchanged holds it), and
+  the element moved or taken off and put back (still signed in, checked again,
+  the 30-minute renewal still running, open print options still print).
 - [ezp-auth.e2e.ts](src/components/ezp-auth/ezp-auth.e2e.ts) — sign-in: the
   authorize URL and PKCE challenge, code → token exchange (verifier matches the
   challenge), rejection of codes from a wrong origin or window, token storage
@@ -123,6 +127,12 @@ expect(jsonBody(print).printerid).toBe('printer-1')
   the fake API accepts them. `setProvider` changes the answer or holds answers
   back (`hold`), `releaseProvider` lets them go, and `providerCalls` /
   `waitForProviderCall` count how often the widget asked.
+- **The 30-minute renewal and the auth store.** `openPrinting` notes every
+  interval with the renewal's period: `fireTokenRenewal` runs the running ones
+  at once (the widget's own callback) and `liveTokenRenewals` counts them.
+  `getAuthState` reads `isAuthorized` and the access token from the page's
+  auth store, and `moveWidget` moves `<ezp-printing>` to a new parent.
+  `getPopup` also counts how often the page closed the sign-in pop-up.
 - **Selectors** — puppeteer's `>>>` pierces shadow roots
   (`ezp-printing >>> ezp-upload >>> #continue`). Status cards and dialogs are
   identified by their `instance` _property_, so use `waitForInstance` /

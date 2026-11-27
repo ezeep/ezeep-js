@@ -46,6 +46,10 @@ export class EzpPrinting {
   private systemAppearanceQuery?: MediaQueryList
   private systemAppearanceListener?: (event: MediaQueryListEvent) => void
   private unsubscribeLanguage?: () => void
+  /** On the page now; see `disconnectedCallback`. */
+  private connected = false
+  /** `componentDidLoad` has run, so a connect from now on is a return. */
+  private loaded = false
 
   @Prop() clientid: string
   @Prop() redirecturi: string
@@ -465,6 +469,8 @@ export class EzpPrinting {
   }
 
   refreshTokensPeriodically(seconds: number) {
+    // One at a time, also when started again after a move.
+    if (this.tokenRefreshInterval) clearInterval(this.tokenRefreshInterval)
     const authService = new EzpAuthorizationService(this.redirecturi, this.clientid)
     this.tokenRefreshInterval = setInterval(() => {
       authService.renewAccessToken().catch(() => {
@@ -474,9 +480,25 @@ export class EzpPrinting {
   }
 
   connectedCallback() {
+    this.connected = true
     this.unsubscribeLanguage = subscribeToLanguageChange(this)
-    // Also on a return to the page after a move: removal withdraws it.
+    // Also on a return to the page: taking it off withdraws it.
     if (this.tokenProvider) setTokenProvider(this, this.tokenProvider)
+    if (this.loaded) this.resume()
+  }
+
+  /**
+   * Back on the page, after a move or after being taken off and put back.
+   * `componentDidLoad` doesn't run again, so the periodic renewal starts here,
+   * and the session is checked again: the host's user may have signed in, out
+   * or switched meanwhile, and a token dropped while the element was off the
+   * page has to come back. The print options, which load again as well, wait
+   * for that check, as `ezp-auth` waits for the one `open()` starts.
+   */
+  private resume() {
+    this.refreshTokensPeriodically(TOKEN_REFRESH_INTERVAL_S)
+    const check = this.checkAuth()
+    if (hasTokenProvider()) setPendingAuthCheck(check)
   }
 
   async componentWillLoad() {
@@ -536,6 +558,7 @@ export class EzpPrinting {
   }
 
   componentDidLoad() {
+    this.loaded = true
     this.refreshTokensPeriodically(TOKEN_REFRESH_INTERVAL_S)
   }
 
@@ -544,14 +567,20 @@ export class EzpPrinting {
     // don't leak (and keep firing) after the component is removed.
     if (this.tokenRefreshInterval) {
       clearInterval(this.tokenRefreshInterval)
+      this.tokenRefreshInterval = undefined
     }
     if (this.systemAppearanceQuery && this.systemAppearanceListener) {
       this.systemAppearanceQuery.removeEventListener('change', this.systemAppearanceListener)
     }
     this.unsubscribeLanguage?.()
+    this.connected = false
     // A provider must not outlive its element: another widget added later
-    // would otherwise go on using it.
-    setTokenProvider(this)
+    // would otherwise go on using it. A move takes the element off the page
+    // and puts it back in one go, though, and must not cost the user the
+    // token: withdraw it only once it is clear the element stayed off.
+    Promise.resolve().then(() => {
+      if (!this.connected) setTokenProvider(this)
+    })
   }
 
   /**
