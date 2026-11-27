@@ -980,3 +980,101 @@ describe('ezp-printing moved to another parent (e2e)', () => {
     await waitForCall(page, 'AccessToken', grants + 1)
   })
 })
+
+describe('ezp-printing leaves the sign-in step once (e2e)', () => {
+  afterAll(removeFiles)
+
+  const DIALOG_CLOSE = `${AUTH} >>> ezp-dialog >>> #header ezp-icon-button`
+  const STATUS_CANCEL = `${AUTH} >>> ezp-status >>> ezp-text-button`
+
+  it('moves on once when the sign-in completes through the pop-up’s code', async () => {
+    const page = await openPrinting({
+      tokenProvider: { answer: null },
+      printers: [PRINTERS[0]],
+      attrs: { trigger: 'custom', hidelogin: true, ...byUrl },
+    })
+    await call(page, 'open')
+    await waitForInstance(page, 'ezp-dialog', 'login')
+    const successes = await page.spyOnEvent('authSuccess')
+    await click(page, DIALOG_ACTION)
+    expect((await getPopup(page)).opens).toBe(1)
+
+    // The exchange signs the widget in, which is also a session turning up.
+    await postAuthCode(page)
+    await waitForPrintOptions(page)
+    await allAnswered(page)
+    await pause(500)
+
+    expect(successes).toHaveReceivedEventTimes(1)
+    expect(await getCalls(page, 'GetPrinter')).toHaveLength(1)
+  })
+
+  it('stays closed when a session turns up after the login dialog was closed', async () => {
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      tokenProvider: { answer: null },
+      printers: [PRINTERS[0]],
+      attrs: { trigger: 'custom', hidelogin: true, ...byUrl },
+    })
+    await call(page, 'open')
+    await waitForInstance(page, 'ezp-dialog', 'login')
+    const successes = await page.spyOnEvent('authSuccess')
+
+    // The host's user signs in there just as the user closes the dialog: the
+    // check the end of the flow starts gets the host's token, before the
+    // sign-in step has left the page. The renewal comes later.
+    await setProvider(page, { answer: HOST_TOKEN })
+    await click(page, DIALOG_CLOSE)
+    expect(await fireTokenRenewal(page)).toBe(1)
+    await allAnswered(page)
+    await pause(500)
+
+    expect(await page.find(AUTH)).toBeNull()
+    expect(await page.find(OPTIONS)).toBeNull()
+    expect(successes).toHaveReceivedEventTimes(0)
+    expect(await getCalls(page, 'GetPrinter')).toEqual([])
+  })
+
+  it('stays closed when a session turns up after Cancel on the sign-in status', async () => {
+    const page = await openPrinting({
+      hostTokens: [HOST_TOKEN],
+      tokenProvider: { answer: null },
+      printers: [PRINTERS[0]],
+      attrs: { hidelogin: true },
+    })
+    // No provider at "Continue", so the pop-up opens under the sign-in status.
+    await page.$eval('ezp-printing', (el: any) => (el.tokenProvider = undefined))
+    await continueWith(page)
+    await page.waitForFunction(() => (window as any).__ezpMock.popupOpens > 0)
+    await page.waitForChanges()
+    expect(await shownNow(page)).toBe('status')
+
+    // The host sets a provider that has no token yet: still the status.
+    const asked = await providerCalls(page)
+    await page.$eval(
+      'ezp-printing',
+      (el: any) => (el.tokenProvider = (window as any).__ezpHost.provider),
+    )
+    await waitForProviderCall(page, asked + 1)
+    await allAnswered(page)
+    expect(await shownNow(page)).toBe('status')
+    const successes = await page.spyOnEvent('authSuccess')
+
+    // As in the test above, the host's user signs in just as the user cancels,
+    // and the host then assigns a new provider as well.
+    await setProvider(page, { answer: HOST_TOKEN })
+    await click(page, STATUS_CANCEL)
+    await page.$eval(
+      'ezp-printing',
+      (el: any, token) => (el.tokenProvider = () => Promise.resolve(token)),
+      HOST_TOKEN,
+    )
+    await allAnswered(page)
+    await pause(500)
+
+    expect(await page.find(AUTH)).toBeNull()
+    expect(await page.find(OPTIONS)).toBeNull()
+    expect(successes).toHaveReceivedEventTimes(0)
+    expect(await getCalls(page, 'GetPrinter')).toEqual([])
+  })
+})
