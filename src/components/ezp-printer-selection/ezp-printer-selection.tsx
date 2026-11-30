@@ -10,7 +10,7 @@ import {
   Fragment,
 } from '@stencil/core'
 import i18next from 'i18next'
-import authStore from '../../services/auth'
+import authStore, { pendingAuthCheck } from '../../services/auth'
 import printStore, { EzpPrintService } from '../../services/print'
 import userStore, { EzpUserService } from '../../services/user'
 import { Printer, PrinterConfig, PrinterProperties, JobStatusResponse } from '../../shared/types'
@@ -777,6 +777,11 @@ export class EzpPrinterSelection {
     this.unsubscribeLanguage = subscribeToLanguageChange(this)
     this.printService = new EzpPrintService(this.redirectURI, this.clientID)
     this.unregisterFetchInterceptor = this.printService.registerFetchInterceptor()
+
+    // Back on the page after a move, `ezp-printing` checks the session again
+    // and may be waiting for the host's token. Loading with the token held
+    // before that would fail, and leave the user with no printers.
+    await pendingAuthCheck()?.catch((): void => undefined)
 
     try {
       // A missing display name must not stop the user from printing.
