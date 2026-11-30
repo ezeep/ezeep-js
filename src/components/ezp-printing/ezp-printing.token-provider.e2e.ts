@@ -1,4 +1,4 @@
-import { E2EPage } from '@stencil/core/testing'
+import { E2EPage, EventSpy } from '@stencil/core/testing'
 import {
   PRINTERS,
   PRINT_HOST,
@@ -886,6 +886,41 @@ describe('ezp-printing signed in some other way during the sign-in step (e2e)', 
     expect(await shownNow(page)).toBe('dialog:login')
     expect(await getCalls(page, 'GetPrinter')).toEqual([])
   })
+
+  it.each([
+    ['without a provider', false],
+    ['with a provider', true],
+  ])(
+    'trigger="custom" leaves a signed-in user on the dialog when checkAuth() accepts the same session again, %s',
+    async (_, withProvider) => {
+      const page = await openPrinting({
+        signedIn: !withProvider,
+        hostTokens: withProvider ? [HOST_TOKEN] : [],
+        tokenProvider: withProvider ? { answer: HOST_TOKEN } : undefined,
+        printers: [PRINTERS[0]],
+        attrs: { trigger: 'custom', ...byUrl },
+      })
+      await allAnswered(page)
+      await call(page, 'open')
+      await waitForInstance(page, 'ezp-dialog', 'login')
+      await allAnswered(page)
+      const successes = await page.spyOnEvent('authSuccess')
+
+      // Nothing turned up: the session was there when the dialog came up.
+      expect(await call<boolean>(page, 'checkAuth')).toBe(true)
+      await pause(500)
+      await allAnswered(page)
+
+      expect(await shownNow(page)).toBe('dialog:login')
+      expect(successes).toHaveReceivedEventTimes(0)
+      expect(await getCalls(page, 'GetPrinter')).toEqual([])
+      // Its button goes straight on, without the pop-up.
+      await click(page, DIALOG_ACTION)
+      await waitForPrintOptions(page)
+      expect((await getPopup(page)).opens).toBe(0)
+      expect(successes).toHaveReceivedEventTimes(1)
+    },
+  )
 })
 
 describe('ezp-printing moved to another parent (e2e)', () => {
@@ -1131,4 +1166,127 @@ describe('ezp-printing leaves the sign-in step once (e2e)', () => {
     expect(successes).toHaveReceivedEventTimes(0)
     expect(await getCalls(page, 'GetPrinter')).toEqual([])
   })
+})
+
+describe('ezp-printing with a stored sign-in hint, without a token provider (e2e)', () => {
+  afterAll(removeFiles)
+
+  /** How long the fake holds back every answer after the reload. */
+  const HELD_BACK_MS = 4000
+  /** These tests wait for held-back answers, so they take longer than most. */
+  const SLOW_TEST_MS = 60000
+
+  /** The setups, and what their sign-in step shows: the login dialog, or the sign-in status with the pop-up open. */
+  const SETUPS: Array<[string, Record<string, string | boolean>, string]> = [
+    ['trigger="custom"', { trigger: 'custom' }, 'dialog:login'],
+    ['trigger="button" with hidelogin', { trigger: 'button', hidelogin: true }, 'status'],
+  ]
+
+  /**
+   * A returning user reloads the page. `localStorage` still says they were
+   * signed in, from their last visit, and holds a refresh token: one the
+   * backend accepts, or one it no longer does (expired, or signed out
+   * elsewhere). Every answer is held back, and the flow is opened while the
+   * start-up refresh is still out.
+   */
+  async function reloadAndOpen(
+    attrs: Record<string, string | boolean>,
+    refreshToken: 'accepted' | 'rejected',
+  ): Promise<{ page: E2EPage; successes: EventSpy }> {
+    const page = await openPrinting({
+      signedIn: refreshToken === 'accepted',
+      printers: [PRINTERS[0]],
+      attrs: { ...attrs, ...byUrl },
+    })
+    await allAnswered(page)
+    if (refreshToken === 'rejected') {
+      await page.evaluate(() => {
+        localStorage.setItem('refreshToken', 'expired-refresh-token')
+        localStorage.setItem('isAuthorized', 'true')
+      })
+    }
+    expect(await getStorage(page, 'isAuthorized')).toBe('true')
+
+    await page.evaluateOnNewDocument((delay: number) => {
+      if (window.top === window) (window as any).__ezpMock.options.delay = delay
+    }, HELD_BACK_MS)
+    await (page as any).reload()
+    await page.waitForFunction(
+      () => (document.querySelector('ezp-printing') as any)?.classList.contains('hydrated'),
+      { timeout: 30000 },
+    )
+    const successes = await page.spyOnEvent('authSuccess')
+    await call(page, 'open')
+
+    // What these tests are about: the flow starts before the refresh is back.
+    const grants = await getCalls(page, 'AccessToken')
+    expect(grants.map((made) => made.done)).toEqual([false])
+    return { page, successes }
+  }
+
+  it.each(SETUPS)(
+    '%s stays on the sign-in step when the stored refresh token is no longer accepted',
+    async (_, attrs, step) => {
+      const { page, successes } = await reloadAndOpen(attrs, 'rejected')
+      expect(await shownWithin(page, step, 10000)).toBe(step)
+
+      // The refresh is turned down, then the session check.
+      await waitForCall(page, 'AccessToken')
+      await waitForCall(page, 'GetConfiguration')
+      await pause(500)
+      await allAnswered(page)
+
+      expect(await shownNow(page)).toBe(step)
+      expect(await getCalls(page, 'GetPrinter')).toEqual([])
+      expect(successes).toHaveReceivedEventTimes(0)
+      expect(await getAuthState(page)).toEqual({ isAuthorized: false, accessToken: '' })
+      expect(await getStorage(page, 'isAuthorized')).toBe('false')
+      // The pop-up the user is signing in with stays open, or the dialog's
+      // button opens it.
+      if (step === 'status') {
+        expect(await getPopup(page)).toMatchObject({ opens: 1, closes: 0 })
+      } else {
+        await click(page, DIALOG_ACTION)
+        expect(await getPopup(page)).toMatchObject({ opens: 1, closes: 0 })
+      }
+    },
+    SLOW_TEST_MS,
+  )
+
+  it.each(SETUPS)(
+    '%s moves on once the session check has accepted the stored session, not before',
+    async (_, attrs, step) => {
+      const { page, successes } = await reloadAndOpen(attrs, 'accepted')
+      expect(await shownWithin(page, step, 10000)).toBe(step)
+
+      // The refresh is through, and the session check is still out.
+      await waitForCall(page, 'AccessToken')
+      await page.waitForFunction(
+        () => (window as any).__ezpMock.calls.some((c: any) => c.route === 'GetConfiguration'),
+        { timeout: 10000 },
+      )
+      await pause(500)
+      expect(await shownNow(page)).toBe(step)
+      expect(successes).toHaveReceivedEventTimes(0)
+      expect((await getPopup(page)).closes).toBe(0)
+      const [check] = await getCalls(page, 'GetConfiguration')
+      expect(check.done).toBe(false)
+
+      // Answers come at once from here on; the check is still held back.
+      await updateBackend(page, { delay: 0 })
+      await waitForPrintOptions(page)
+      await allAnswered(page)
+      await pause(500)
+
+      expect(successes).toHaveReceivedEventTimes(1)
+      const { accessToken } = await getAuthState(page)
+      expect(accessToken).toMatch(/^access-token-\d+$/)
+      const printers = await getCalls(page, 'GetPrinter')
+      expect(printers.length).toBeGreaterThan(0)
+      printers.forEach((made) => expect(made.headers.authorization).toBe(`Bearer ${accessToken}`))
+      // The pop-up has nothing left to do: it is closed.
+      expect((await getPopup(page)).closes).toBe(step === 'status' ? 1 : 0)
+    },
+    SLOW_TEST_MS,
+  )
 })
