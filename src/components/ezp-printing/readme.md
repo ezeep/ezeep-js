@@ -40,10 +40,9 @@ What the function has to do
   service can't be reached. The widget keeps the token the same function gave
   earlier, so a flow that is under way carries on with it, until the next
   answer replaces it; a 401 from the print API makes it ask again. Without a
-  token from that function to keep, a rejection is the same as `null`. So is
-  the first rejection of a new function: the token the function it replaced
-  gave is not kept, since a host that sets a new function, say when its user
-  switches account or environment, may have a token for someone else by then.
+  token from that function to keep, a rejection is the same as `null`. A new
+  function has none yet: the token the function it replaced gave is dropped
+  when the new one is set (see "Assign the property once").
 - Return the token that is current at the time. The widget asks when it loads,
   at the start and end of each flow, every 30 minutes, when the element comes
   back on the page after it was moved, and after the print API or the account
@@ -95,14 +94,20 @@ What the widget does with it
 - Assign the property once. Each new function makes the widget check the
   session again, which asks the provider and calls the print API, so a
   framework that passes a fresh arrow function on every render pays for a
-  check on every render, and a fresh function that rejects doesn't keep the
-  token the previous one gave. Replacing it during a flow is safe, as the
-  flow waits for the new one.
+  check on every render, and costs the widget the token the previous one
+  gave. A new function may be for another account, say after an account or
+  environment switch, so the widget stops using the previous function's
+  token as soon as the new one is set, and waits for the new one's answer. A
+  flow that is starting waits for that answer too. Print options that are
+  open stay open, but a print started before the new function has answered
+  fails with "Print failed", and Retry works once it has answered. Setting
+  the same function again changes nothing.
 - Setting `tokenProvider` to `undefined`, or taking the element off the page,
-  makes the widget forget that provider and, unless another element on the
-  page still has one, the token it gave. A check of the session that was
-  under way with that token is done again with what applies then, so a flow
-  goes on to the sign-in step rather than to the print options.
+  makes the widget forget that provider and the token it gave, unless
+  another element on the page still has the same function. A check of the
+  session that was under way with that token is done again with what applies
+  then, so a flow goes on to the sign-in step rather than to the print
+  options.
 - Moving the element to another parent in one go, as frameworks do when they
   reorder, is not taking it off: the provider and its token stay. Whenever the
   element comes back on the page, moved or put back later, it checks the

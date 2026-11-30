@@ -377,17 +377,23 @@ let authCheck: Promise<unknown> | undefined
 
 /**
  * Set, replace or (without `provider`) withdraw the token provider of `owner`.
- * Once no provider is left, a token one of them gave is dropped from memory,
- * so the widget goes back to its own sign-in.
+ * Once the provider asked is no longer the function that gave the token held,
+ * because none is left or a different one has replaced it, that token is
+ * dropped from memory at once: a new function may be for another account, so
+ * nothing is sent with the old token while it answers. Without a provider
+ * the widget goes back to its own sign-in. The same function again changes
+ * nothing.
  */
 export function setTokenProvider(owner: object, provider?: TokenProvider): void {
   tokenProviders.delete(owner)
   if (typeof provider === 'function') tokenProviders.set(owner, provider)
 
+  const previous = tokenProvider
   tokenProvider = Array.from(tokenProviders.values()).pop()
-  if (tokenProvider) return
+  if (tokenProvider === previous) return
+  // A rejection was of a token the previous function gave, not this one.
   rejectedToken = ''
-  if (providedToken === '') return
+  if (providedToken === '' || providedBy === tokenProvider) return
 
   if (authStore.state.accessToken === providedToken) {
     authStore.state.accessToken = ''
@@ -403,12 +409,14 @@ export function hasTokenProvider(): boolean {
 
 /**
  * Note that the print API or the account service answered 401 to a request
- * made with `token`. When that is the token the provider gave, the next
- * renewal tells the provider so, and won't take it back. Returns whether it
- * was. A 401 for a token of the widget's own session changes nothing here.
+ * made with `token`. When that is the token the current provider gave, the
+ * next renewal tells the provider so, and won't take it back. Returns whether
+ * it was. A 401 for a token of the widget's own session, or of a function the
+ * host has replaced, changes nothing here.
  */
 export function rememberRejectedToken(token: string): boolean {
-  if (!tokenProvider || token === '' || token !== providedToken) return false
+  if (!tokenProvider || providedBy !== tokenProvider || token === '' || token !== providedToken)
+    return false
   rejectedToken = token
   return true
 }
