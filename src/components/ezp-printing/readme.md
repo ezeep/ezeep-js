@@ -37,10 +37,13 @@ What the function has to do
   forgets the token it was given and falls back to its own sign-in, as without
   a provider.
 - Reject when the token can't be had just now, say the host's own token
-  service can't be reached. The widget keeps the token it was given earlier,
-  so a flow that is under way carries on with it, until the next answer
-  replaces it; a 401 from the print API makes it ask again. Without a token
-  from the provider to keep, a rejection is the same as `null`.
+  service can't be reached. The widget keeps the token the same function gave
+  earlier, so a flow that is under way carries on with it, until the next
+  answer replaces it; a 401 from the print API makes it ask again. Without a
+  token from that function to keep, a rejection is the same as `null`. So is
+  the first rejection of a new function: the token the function it replaced
+  gave is not kept, since a host that sets a new function, say when its user
+  switches account or environment, may have a token for someone else by then.
 - Return the token that is current at the time. The widget asks when it loads,
   at the start and end of each flow, every 30 minutes, when the element comes
   back on the page after it was moved, and after the print API or the account
@@ -92,8 +95,9 @@ What the widget does with it
 - Assign the property once. Each new function makes the widget check the
   session again, which asks the provider and calls the print API, so a
   framework that passes a fresh arrow function on every render pays for a
-  check on every render. Replacing it during a flow is safe, as the flow waits
-  for the new one.
+  check on every render, and a fresh function that rejects doesn't keep the
+  token the previous one gave. Replacing it during a flow is safe, as the
+  flow waits for the new one.
 - Setting `tokenProvider` to `undefined`, or taking the element off the page,
   makes the widget forget that provider and, unless another element on the
   page still has one, the token it gave. A check of the session that was

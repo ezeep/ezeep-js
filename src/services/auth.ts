@@ -131,8 +131,9 @@ export class EzpAuthorizationService {
    * it counts as signed in once a session check has accepted it. When
    * it answers `null` the token it gave is dropped, and a session of the
    * widget's own, if one is stored, is refreshed instead. When it rejects or
-   * does not answer in time, a token it gave earlier is kept; without one this
-   * is the same as `null`. So is an answer with a token the API rejected
+   * does not answer in time, a token the same function gave earlier is kept;
+   * without one, or with one from a function it replaced, this is the same as
+   * `null`. So is an answer with a token the API rejected
    * (see `rememberRejectedToken`), which the provider is told about. Without
    * a provider this is `refreshTokens()`.
    *
@@ -178,6 +179,7 @@ export class EzpAuthorizationService {
       answer.token !== rejectedToken
     ) {
       providedToken = answer.token
+      providedBy = provider
       rejectedToken = ''
       authStore.state.accessToken = answer.token
       // Not signed in on the strength of this alone: the API may still turn
@@ -191,10 +193,14 @@ export class EzpAuthorizationService {
     // A rejection or no answer in time does not say that nobody is signed in,
     // only that the host could not tell just now. A token it gave earlier may
     // well still be valid, and the open print options depend on it, so it
-    // stays until the next answer replaces it; a 401 asks again. Holding no
-    // such token, or only the one the API rejected, this is the same as `null`.
+    // stays until the next answer replaces it; a 401 asks again. Only a token
+    // this same function gave, though: one from a function the host has
+    // since replaced, say on an account or environment switch, may be for
+    // another user. Holding no such token, or only the one the API rejected,
+    // this is the same as `null`.
     if (
       !answer.answered &&
+      providedBy === provider &&
       providedToken !== '' &&
       providedToken !== rejectedToken &&
       authStore.state.accessToken === providedToken
@@ -202,12 +208,13 @@ export class EzpAuthorizationService {
       return
 
     // Nobody is signed in on the host, or its token is the one the API
-    // rejected: a token it gave earlier must go. One
+    // rejected, or the token held is a replaced function's: it must go. One
     // from a session of the widget's own stays until the refresh below
     // replaces it, as without a provider; dropping it first would send the
     // requests made meanwhile without any token.
     if (authStore.state.accessToken === providedToken) authStore.state.accessToken = ''
     providedToken = ''
+    providedBy = undefined
     if (authStore.state.accessToken === '') authStore.state.isAuthorized = false
     if (authStore.state.refreshToken !== '') await this.refreshTokens()
   }
@@ -353,6 +360,11 @@ let tokenProvider: TokenProvider | undefined
 /** The token the provider gave last, to tell it apart from one of our own. */
 let providedToken = ''
 /**
+ * The function that gave `providedToken`. Only that one's rejection keeps the
+ * token; another function, set since, may be for another account.
+ */
+let providedBy: TokenProvider | undefined
+/**
  * A token the provider gave that the print API or the account service
  * answered 401 for. Passed back to it as `rejected`, and not used again,
  * until it answers with another token.
@@ -382,6 +394,7 @@ export function setTokenProvider(owner: object, provider?: TokenProvider): void 
     authStore.state.isAuthorized = false
   }
   providedToken = ''
+  providedBy = undefined
 }
 
 export function hasTokenProvider(): boolean {
