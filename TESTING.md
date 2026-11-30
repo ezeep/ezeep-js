@@ -18,7 +18,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 
 ## What's covered today
 
-**Spec tests (305):**
+**Spec tests (306):**
 
 - [src/utils/printer.spec.ts](src/utils/printer.spec.ts) — `applyPrinterDefaults`,
   `classifyJobStatus`, tray detection. The core of the print-config → properties
@@ -34,7 +34,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 - [src/components/ezp-status/ezp-status.spec.tsx](src/components/ezp-status/ezp-status.spec.tsx)
   — conditional rendering + event payloads (`newSpecPage`).
 
-**E2E tests (273):** real headless Chromium, real components/services/stores,
+**E2E tests (276):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
@@ -64,8 +64,9 @@ faked network (see [E2E harness](#e2e-harness)).
   provider withdrawn or replaced while the flow's session check is out, a
   provider replaced by one that rejects or doesn't answer in time (the old
   token is dropped and not sent again), a provider replaced while the print
-  options are open (nothing goes out with the old token, printing works once
-  the new one has answered), a
+  options are open (nothing goes out with the old token, and once the new one
+  has answered the print options load that account's printers and user and
+  print there, while a new token from the same function reloads nothing), a
   session that turns up while the sign-in step waits (the flow moves on once
   the session check accepts the token, stays put when the API rejects it, an
   open pop-up is closed, a host `code` still to be exchanged holds it, a
@@ -76,7 +77,10 @@ faked network (see [E2E harness](#e2e-harness)).
   says signed in from the last visit, with the flow opened before the start-up
   refresh is back: a refresh token the API no longer accepts leaves the
   sign-in step and its pop-up as they were, and an accepted one moves the flow
-  on once the session check is in, not before.
+  on once the session check is in, not before. Opened after the refresh is
+  back and before the check is, `trigger="custom"` with `hidelogin` stays on
+  the sign-in dialog when the refresh was turned down, and goes on with the
+  refreshed token when it was not.
 - [ezp-auth.e2e.ts](src/components/ezp-auth/ezp-auth.e2e.ts) — sign-in: the
   authorize URL and PKCE challenge, code → token exchange (verifier matches the
   challenge), rejection of codes from a wrong origin or window, token storage
@@ -137,7 +141,9 @@ expect(jsonBody(print).printerid).toBe('printer-1')
   from script before the component loads; list its tokens in `hostTokens` so
   the fake API accepts them. `setProvider` changes the answer or holds answers
   back (`hold`), `releaseProvider` lets them go, and `providerCalls` /
-  `waitForProviderCall` count how often the widget asked.
+  `waitForProviderCall` count how often the widget asked. `accounts` gives
+  another account's `printers` and `user` by access token, for an account
+  switch.
 - **The 30-minute renewal and the auth store.** `openPrinting` notes every
   interval with the renewal's period: `fireTokenRenewal` runs the running ones
   at once (the widget's own callback) and `liveTokenRenewals` counts them.
