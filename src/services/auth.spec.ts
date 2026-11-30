@@ -386,6 +386,76 @@ describe('EzpAuthorizationService renewAccessToken', () => {
     }
   })
 
+  /** How a host's new function fails when it is first asked. */
+  const failures: Array<[string, () => Promise<string | null>]> = [
+    ['rejects', () => Promise.reject(new Error('refresh failed'))],
+    ['does not answer in time', () => new Promise<string>(() => undefined)],
+  ]
+
+  it.each(failures)(
+    'drops the token of a replaced provider when the new one %s',
+    async (_, fail) => {
+      jest.useFakeTimers()
+      try {
+        setTokenProvider(owner, () => Promise.resolve('HOST-A'))
+        await newService().renewAccessToken()
+        // As the session check that accepted it leaves it.
+        authStore.state.isAuthorized = true
+
+        // Say the host switches its user's account or environment by
+        // assigning a new function, whose own refresh then fails.
+        let next = fail
+        setTokenProvider(owner, () => next())
+        const renewed = newService().renewAccessToken()
+        await jest.advanceTimersByTimeAsync(20_001)
+        await renewed
+
+        // The other function's token is not this one's to keep.
+        expect(authStore.state.accessToken).toBe('')
+        expect(authStore.state.isAuthorized).toBe(false)
+        expect(usesProvidedToken()).toBe(false)
+        expect(fetchMock).not.toHaveBeenCalled()
+
+        // A token the new function gives is its own, and kept as before.
+        next = () => Promise.resolve('HOST-B')
+        await newService().renewAccessToken()
+        authStore.state.isAuthorized = true
+        next = fail
+        const again = newService().renewAccessToken()
+        await jest.advanceTimersByTimeAsync(20_001)
+        await again
+        expect(authStore.state.accessToken).toBe('HOST-B')
+        expect(authStore.state.isAuthorized).toBe(true)
+      } finally {
+        jest.useRealTimers()
+      }
+    },
+  )
+
+  it.each(failures)(
+    'falls back to a stored session of its own, not the replaced provider’s token, when the new one %s',
+    async (_, fail) => {
+      jest.useFakeTimers()
+      try {
+        authStore.state.refreshToken = 'own-RT'
+        setTokenProvider(owner, () => Promise.resolve('HOST-A'))
+        await newService().renewAccessToken()
+
+        setTokenProvider(owner, fail)
+        const renewed = newService().renewAccessToken()
+        await jest.advanceTimersByTimeAsync(20_001)
+        await renewed
+
+        // As for `null`: the widget's own session takes over.
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(fetchMock.mock.calls[0][1].body).toContain('refresh_token=own-RT')
+        expect(authStore.state.accessToken).toBe('AT')
+      } finally {
+        jest.useRealTimers()
+      }
+    },
+  )
+
   it('falls back to a stored session of its own when the provider rejects and no token is held', async () => {
     authStore.state.refreshToken = 'own-RT'
     setTokenProvider(owner, () => Promise.reject(new Error('offline')))

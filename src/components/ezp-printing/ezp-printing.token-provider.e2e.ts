@@ -635,6 +635,66 @@ describe('ezp-printing with a provider withdrawn during the session check (e2e)'
   })
 })
 
+describe('ezp-printing with a provider replaced by one that fails (e2e)', () => {
+  afterAll(removeFiles)
+
+  // The provider that does not answer is waited for 20 seconds.
+  const SLOW_TEST_MS = 60000
+
+  it.each([
+    ['rejects', false],
+    ['does not answer in time', true],
+  ])(
+    'drops the replaced provider’s token when the new one %s, and does not send it again',
+    async (_, hangs) => {
+      const page = await openPrinting({
+        hostTokens: [HOST_TOKEN],
+        tokenProvider: { answer: HOST_TOKEN },
+        printers: [PRINTERS[0]],
+      })
+      expect(await call<boolean>(page, 'checkAuth')).toBe(true)
+      const asked = await providerCalls(page)
+      const checked = (await getCalls(page, 'GetConfiguration')).length
+      const sent = (await getCalls(page)).length
+
+      // Say the host switches its user's account or environment by assigning
+      // a new function, whose own refresh then fails. Its first answer is
+      // the one that counts; after that it rejects straight away.
+      await page.$eval(
+        'ezp-printing',
+        (el: any, firstHangs) => {
+          let first = true
+          el.tokenProvider = () => {
+            const hang = first && firstHangs
+            first = false
+            return hang ? new Promise(() => undefined) : Promise.reject(new Error('refresh failed'))
+          }
+        },
+        hangs,
+      )
+
+      expect(await call<boolean>(page, 'checkAuth')).toBe(false)
+      expect(await getAuthState(page)).toEqual({ isAuthorized: false, accessToken: '' })
+      // The replaced function is not asked again, and its token is not sent.
+      expect(await providerCalls(page)).toBe(asked)
+      const configs = (await getCalls(page, 'GetConfiguration')).slice(checked)
+      expect(configs.length).toBeGreaterThan(0)
+      configs.forEach((made) => expect(made.headers.authorization).not.toBe(`Bearer ${HOST_TOKEN}`))
+
+      // The next flow asks the user to sign in, without the old token.
+      await continueWith(page)
+      await waitForInstance(page, 'ezp-dialog', 'login')
+      await allAnswered(page)
+      expect(await page.find(OPTIONS)).toBeNull()
+      expect(await getCalls(page, 'GetPrinter')).toEqual([])
+      ;(await getCalls(page))
+        .slice(sent)
+        .forEach((made) => expect(made.headers.authorization).not.toBe(`Bearer ${HOST_TOKEN}`))
+    },
+    SLOW_TEST_MS,
+  )
+})
+
 describe('ezp-printing sign-in, without a token provider (e2e)', () => {
   afterAll(removeFiles)
 
