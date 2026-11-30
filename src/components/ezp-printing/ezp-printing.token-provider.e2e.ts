@@ -1052,6 +1052,62 @@ describe('ezp-printing signed in some other way during the sign-in step (e2e)', 
     expect(successes).toHaveReceivedEventTimes(1)
   })
 
+  it('keeps the host’s token when a code exchange that was under way lands after it', async () => {
+    const page = await customLoginDialog()
+    const successes = await page.spyOnEvent('authSuccess')
+    await click(page, DIALOG_ACTION)
+    expect((await getPopup(page)).opens).toBe(1)
+
+    /** The code exchange, as the fake backend has it: not sent, sent, or answered. */
+    const exchange = (): Promise<'none' | 'sent' | 'answered'> =>
+      page.evaluate(() => {
+        const calls = (window as any).__ezpMock.calls as Array<{ route: string; done: boolean }>
+        const made = calls.find((entry) => entry.route === 'AccessToken')
+        return made ? (made.done ? 'answered' : 'sent') : 'none'
+      })
+    const exchangeReaches = async (wanted: 'sent' | 'answered'): Promise<void> => {
+      const order = ['none', 'sent', 'answered']
+      const deadline = Date.now() + 10000
+      while (order.indexOf(await exchange()) < order.indexOf(wanted) && Date.now() < deadline) {
+        await pause(50)
+      }
+    }
+
+    // The user finishes signing in in the pop-up, and the token endpoint is slow.
+    await updateBackend(page, { delay: 3000 })
+    await postAuthCode(page)
+    await exchangeReaches('sent')
+    expect(await exchange()).toBe('sent')
+    await updateBackend(page, { delay: 0 })
+
+    // Meanwhile the host signs its user in and tells the widget.
+    await setProvider(page, { answer: HOST_TOKEN })
+    expect(await call<boolean>(page, 'checkAuth')).toBe(true)
+    await waitForPrintOptions(page)
+    expect(await getAuthState(page)).toEqual({ isAuthorized: true, accessToken: HOST_TOKEN })
+    // Still out, so what follows is the late landing.
+    expect(await exchange()).toBe('sent')
+
+    await exchangeReaches('answered')
+    expect(await exchange()).toBe('answered')
+    await pause(1000)
+    await allAnswered(page)
+
+    // The host's token stays, and the print options are not loaded again for another account.
+    const printers = await getCalls(page, 'GetPrinter')
+    expect({
+      state: await getAuthState(page),
+      printers: printers.map((made) => made.headers.authorization),
+    }).toEqual({
+      state: { isAuthorized: true, accessToken: HOST_TOKEN },
+      printers: [`Bearer ${HOST_TOKEN}`],
+    })
+    expect(successes).toHaveReceivedEventTimes(1)
+    // The code is spent: the session it gave stays as the fallback, and no sign-in hint is stored.
+    expect(await getStorage(page, 'refreshToken')).toMatch(/^refresh-token-\d+$/)
+    expect(await getStorage(page, 'isAuthorized')).toBeNull()
+  })
+
   it('trigger="file" with hidelogin moves on from the sign-in status with the pop-up open', async () => {
     // No provider when "Continue" is pressed: the pop-up opens straight away.
     const page = await openPrinting({

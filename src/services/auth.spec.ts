@@ -586,6 +586,44 @@ describe('EzpAuthorizationService renewAccessToken', () => {
     expect(localStorage.getItem('refreshToken')).toBe('OWN-RT2')
   })
 
+  it('keeps the host’s token when a code exchange that started before it lands after it', async () => {
+    const confirmed = jest.fn()
+    const stop = onSessionConfirmed(confirmed)
+    try {
+      const pending = holdGrants()
+      // Nobody is signed in on the host, so the user signs in through the pop-up.
+      setTokenProvider(owner, () => Promise.resolve(null))
+      authStore.state.code = 'pop-up-code'
+      const exchange = newService().getAccessToken()
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // The host signs its user in meanwhile, and a session check accepts its token.
+      setTokenProvider(owner, () => Promise.resolve('HOST'))
+      await newService().renewAccessToken()
+      authStore.state.isAuthorized = true
+      confirmSession()
+      const confirmations = confirmed.mock.calls.length
+      const accountChanges = authStore.state.accountChanges
+
+      pending[0]({ access_token: 'OWN-AT', refresh_token: 'OWN-RT' })
+      await expect(exchange).resolves.toBe(true)
+
+      expect(authStore.state.accessToken).toBe('HOST')
+      expect(usesProvidedToken()).toBe(true)
+      // Not a session of its own confirmed, nor a change of account.
+      expect(confirmed).toHaveBeenCalledTimes(confirmations)
+      expect(authStore.state.accountChanges).toBe(accountChanges)
+      expect(localStorage.getItem('isAuthorized')).toBeNull()
+      // The code is spent. The session it gave is kept as the fallback.
+      expect(authStore.state.exchangedCode).toBe('pop-up-code')
+      expect(authStore.state.refreshToken).toBe('OWN-RT')
+      expect(localStorage.getItem('refreshToken')).toBe('OWN-RT')
+    } finally {
+      stop()
+    }
+  })
+
   it('joins the load-time refresh when a provider set meanwhile answers null', async () => {
     authStore.state.refreshToken = 'own-RT'
     const pending = holdGrants()
