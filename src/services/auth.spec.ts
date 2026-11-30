@@ -3,6 +3,7 @@ import authStore, {
   confirmSession,
   hasTokenProvider,
   onSessionConfirmed,
+  rememberRejectedToken,
   usesProvidedToken,
   sendCodeToParentWindow,
   setTokenProvider,
@@ -296,7 +297,8 @@ describe('EzpAuthorizationService renewAccessToken', () => {
   })
 
   it('counts the provider’s token as signed in only once a session check has accepted it', async () => {
-    setTokenProvider(owner, () => Promise.resolve('HOST'))
+    let answer = 'HOST'
+    setTokenProvider(owner, () => Promise.resolve(answer))
 
     // Not signed in before: the token may be one the API turns down.
     await newService().renewAccessToken()
@@ -305,7 +307,7 @@ describe('EzpAuthorizationService renewAccessToken', () => {
 
     // Signed in, as a session check that accepted it leaves it: a renewal keeps that.
     authStore.state.isAuthorized = true
-    setTokenProvider(owner, () => Promise.resolve('HOST-2'))
+    answer = 'HOST-2'
     await newService().renewAccessToken()
     expect(authStore.state.accessToken).toBe('HOST-2')
     expect(authStore.state.isAuthorized).toBe(true)
@@ -704,6 +706,76 @@ describe('EzpAuthorizationService renewAccessToken', () => {
     expect(authStore.state.isAuthorized).toBe(false)
     // Both callers shared the one question to the new provider.
     expect(current).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops using a replaced provider’s token at once, before the new one answers', async () => {
+    setTokenProvider(owner, () => Promise.resolve('HOST-A'))
+    await newService().renewAccessToken()
+    // As the session check that accepted it leaves it.
+    authStore.state.isAuthorized = true
+
+    // Say the host switches its user's account by assigning a new function,
+    // which takes a while to answer (a silent refresh, say).
+    let answerB: (token: string) => void = () => undefined
+    setTokenProvider(owner, () => new Promise<string>((resolve) => (answerB = resolve)))
+
+    // What a Print or Status request made now would carry.
+    expect(authStore.state.accessToken).toBe('')
+    expect(authStore.state.isAuthorized).toBe(false)
+    expect(usesProvidedToken()).toBe(false)
+
+    const renewed = newService().renewAccessToken()
+    await Promise.resolve()
+    expect(authStore.state.accessToken).toBe('')
+    answerB('HOST-B')
+    await renewed
+
+    expect(authStore.state.accessToken).toBe('HOST-B')
+    expect(usesProvidedToken()).toBe(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['noted before the switch', true],
+    ['answered after the switch', false],
+  ])(
+    'does not tell a new function about a 401 for the replaced one’s token, %s',
+    async (_, before) => {
+      setTokenProvider(owner, () => Promise.resolve('HOST-A'))
+      await newService().renewAccessToken()
+      if (before) expect(rememberRejectedToken('HOST-A')).toBe(true)
+
+      const next = jest.fn((_request: { rejected?: string }) => Promise.resolve('HOST-B'))
+      setTokenProvider(owner, next)
+      // A request made with the old token, say just before the switch.
+      const noted = before ? undefined : rememberRejectedToken('HOST-A')
+      await newService().renewAccessToken()
+
+      // It never gave that token, so there is nothing to tell it.
+      expect(next.mock.calls).toEqual([[{}]])
+      expect(authStore.state.accessToken).toBe('HOST-B')
+      if (!before) expect(noted).toBe(false)
+    },
+  )
+
+  it('changes nothing when the same function is assigned again', async () => {
+    const provider = jest.fn((_request: { rejected?: string }) => Promise.resolve('HOST-A'))
+    setTokenProvider(owner, provider)
+    await newService().renewAccessToken()
+    authStore.state.isAuthorized = true
+
+    setTokenProvider(owner, provider)
+    expect(authStore.state.accessToken).toBe('HOST-A')
+    expect(authStore.state.isAuthorized).toBe(true)
+    expect(usesProvidedToken()).toBe(true)
+
+    // A rejection of its own token still goes back to it, across another assignment.
+    expect(rememberRejectedToken('HOST-A')).toBe(true)
+    setTokenProvider(owner, provider)
+    provider.mockResolvedValueOnce('HOST-A2')
+    await newService().renewAccessToken()
+    expect(provider).toHaveBeenLastCalledWith({ rejected: 'HOST-A' })
+    expect(authStore.state.accessToken).toBe('HOST-A2')
   })
 
   it('withdrawing the provider drops its token, but not one of the widget’s own', async () => {

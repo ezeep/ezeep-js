@@ -4,6 +4,7 @@ import {
   PRINT_HOST,
   chooseFiles,
   click,
+  currentStatus,
   fireTokenRenewal,
   getAuthState,
   getCalls,
@@ -692,6 +693,108 @@ describe('ezp-printing with a provider replaced by one that fails (e2e)', () => 
         .forEach((made) => expect(made.headers.authorization).not.toBe(`Bearer ${HOST_TOKEN}`))
     },
     SLOW_TEST_MS,
+  )
+})
+
+describe('ezp-printing with a provider replaced while the print options are open (e2e)', () => {
+  afterAll(removeFiles)
+
+  const NEW_TOKEN = 'host-token-2'
+
+  /** Wait until a print has an outcome on the print options, and say which. */
+  async function printOutcome(page: E2EPage): Promise<string | null> {
+    const deadline = Date.now() + 15000
+    for (;;) {
+      const status = await currentStatus(page)
+      if (status && status !== 'print-processing') return status
+      if (Date.now() > deadline) throw new Error(`No print outcome, still on "${status}"`)
+      await pause(50)
+    }
+  }
+
+  /** Wait until the widget holds `token` and a session check has accepted it. */
+  async function signedInWith(page: E2EPage, token: string): Promise<void> {
+    const deadline = Date.now() + 15000
+    for (;;) {
+      const state = await getAuthState(page)
+      if (state.isAuthorized && state.accessToken === token) break
+      if (Date.now() > deadline) throw new Error(`Not signed in with ${token}`)
+      await pause(50)
+    }
+    await allAnswered(page)
+  }
+
+  it.each([
+    ['takes 1.5 s to answer', true],
+    ['answers at once', false],
+  ])(
+    'sends nothing with the replaced provider’s token, and prints with the new one’s, when the new one %s',
+    async (_, slow) => {
+      const page = await openPrinting({
+        hostTokens: [HOST_TOKEN, NEW_TOKEN],
+        tokenProvider: { answer: HOST_TOKEN },
+        printers: [PRINTERS[0]],
+        attrs: { hidelogin: true },
+      })
+      await continueWith(page)
+      await waitForPrintOptions(page)
+      await allAnswered(page)
+      const asked = await providerCalls(page)
+      const sent = (await getCalls(page)).length
+
+      // Say the host switches its user's account by assigning a new
+      // function, which does a silent refresh first or answers from a cache.
+      await page.$eval(
+        'ezp-printing',
+        (el: any, token, holds) => {
+          const host = window as any
+          host.__newProvider = { calls: 0, held: [] as Array<() => void> }
+          el.tokenProvider = () => {
+            host.__newProvider.calls++
+            if (!holds) return Promise.resolve(token)
+            return new Promise((resolve) => host.__newProvider.held.push(() => resolve(token)))
+          }
+        },
+        NEW_TOKEN,
+        slow,
+      )
+      await page.waitForFunction(() => (window as any).__newProvider.calls > 0)
+
+      if (slow) {
+        // The user presses Print before the new function has answered.
+        await click(page, `${OPTIONS} >>> #print`)
+        const outcome = await printOutcome(page)
+        ;(await getCalls(page))
+          .slice(sent)
+          .forEach((made) => expect(made.headers.authorization).not.toBe(`Bearer ${HOST_TOKEN}`))
+        expect(outcome).toBe('print-failed')
+
+        await pause(1500)
+        await page.evaluate(() =>
+          (window as any).__newProvider.held.splice(0).forEach((resolve: () => void) => resolve()),
+        )
+        await signedInWith(page, NEW_TOKEN)
+        // Retry, as after any print that failed for want of a token.
+        await click(page, `${OPTIONS} >>> ezp-status >>> ezp-text-button.primary`)
+      } else {
+        await signedInWith(page, NEW_TOKEN)
+        await click(page, `${OPTIONS} >>> #print`)
+      }
+
+      expect(await printOutcome(page)).toBe('print-success')
+      // The replaced function is not asked again, and its token is not sent.
+      expect(await providerCalls(page)).toBe(asked)
+      const since = (await getCalls(page))
+        .slice(sent)
+        .filter((made) => !['AccessToken', 'BlobUpload'].includes(made.route))
+      since.forEach((made) => expect(made.headers.authorization).not.toBe(`Bearer ${HOST_TOKEN}`))
+      for (const route of ['PrepareUpload', 'Print', 'Status']) {
+        const calls = since.filter((made) => made.route === route)
+        expect(calls.length).toBeGreaterThan(0)
+        expect(calls[calls.length - 1].headers.authorization).toBe(`Bearer ${NEW_TOKEN}`)
+      }
+    },
+    60000,
   )
 })
 
