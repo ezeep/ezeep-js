@@ -39,8 +39,16 @@ What the function has to do
   this browser from an earlier sign-in through the widget's pop-up: the widget
   uses it without asking, and it may be another person's. The same goes for a
   rejection or a wait that runs out when there is no token to keep (see the
-  next point). A host that doesn't want that should clear that session, by
-  calling `logOut()` when its own user signs out or switches account.
+  next point). This happens whenever nobody is signed in on the host, not
+  only after its sign-out code ran: when the host's own session simply
+  expires, or its user signs out in another tab, the function answers `null`,
+  and the widget may then print with such a stored session. A host that
+  doesn't want that should clear that session, by calling `logOut()` when its
+  own user signs out or switches account. A host that adopts `tokenProvider`
+  on a page that used the widget's pop-up sign-in before should also clear,
+  once, what its users' browsers may still hold from then: the `localStorage`
+  keys `refreshToken`, `isAuthorized` and `access_token` of its origin. Then an
+  older pop-up session can't stand in for its user.
 - Reject when the token can't be had just now, say the host's own token
   service can't be reached. The widget keeps the token the same function gave
   earlier, so a flow that is under way carries on with it, until the next
@@ -87,7 +95,10 @@ What the widget does with it
   calls `checkAuth()`, say right after its own sign-in. A token the API turns
   down leaves the sign-in step as it was. A sign-in pop-up that is still open
   is closed when the flow moves on, and a code it sends afterwards is
-  ignored. A `code` the host handed in that could not be exchanged yet still
+  ignored. A code it sent just before, whose exchange is still out then,
+  doesn't replace the provider's token when it lands either: the session it
+  gives is only stored, as a session of the widget's own (see `null` above).
+  A `code` the host handed in that could not be exchanged yet still
   holds the flow on the sign-in dialog, since it may be for another account.
   The same holds without a provider. There too only that check, or a sign-in
   through the pop-up, moves the flow on, so a session the widget remembers
