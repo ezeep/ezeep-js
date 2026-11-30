@@ -18,7 +18,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 
 ## What's covered today
 
-**Spec tests (297):**
+**Spec tests (301):**
 
 - [src/utils/printer.spec.ts](src/utils/printer.spec.ts) — `applyPrinterDefaults`,
   `classifyJobStatus`, tray detection. The core of the print-config → properties
@@ -34,7 +34,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 - [src/components/ezp-status/ezp-status.spec.tsx](src/components/ezp-status/ezp-status.spec.tsx)
   — conditional rendering + event payloads (`newSpecPage`).
 
-**E2E tests (269):** real headless Chromium, real components/services/stores,
+**E2E tests (271):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
@@ -62,6 +62,8 @@ faked network (see [E2E harness](#e2e-harness)).
   provider is told, the widget's own session or a fresh token takes over, a
   sign-in through the pop-up sticks, the session check retries once), a
   provider withdrawn or replaced while the flow's session check is out, a
+  provider replaced by one that rejects or doesn't answer in time (the old
+  token is dropped and not sent again), a
   session that turns up while the sign-in step waits (the flow moves on once
   the session check accepts the token, stays put when the API rejects it, an
   open pop-up is closed, a host `code` still to be exchanged holds it, a
