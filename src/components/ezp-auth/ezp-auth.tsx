@@ -227,6 +227,20 @@ export class EzpAuth {
   }
 
   /**
+   * Under hidelogin, a signed-in user goes straight on to the print options.
+   * With `button` and `file`, `isAuthorized` is enough, as it always was.
+   * With any other trigger the widget has to hold a token as well: without a
+   * provider, `isAuthorized` is the hint an earlier visit left until the
+   * start-up check has answered, also when the stored refresh token was just
+   * turned down, and going on with it would open the print options with no
+   * token. The login dialog is shown then, as it always was for `custom`.
+   */
+  private passesStraightOn(): boolean {
+    if (!this.hidelogin || !authStore.state.isAuthorized) return false
+    return this.showsSignInStatus() || authStore.state.accessToken !== ''
+  }
+
+  /**
    * The processing status instead of the login dialog: while the session
    * check runs, and whenever nothing is asked of the user. That includes
    * passing straight through under hidelogin with any trigger, so the dialog
@@ -235,7 +249,7 @@ export class EzpAuth {
   private showsStatus(): boolean {
     if (this.checkingSession) return true
     if (this.codeExchangePending || this.signInNeedsClick) return false
-    return this.showsSignInStatus() || (this.hidelogin && authStore.state.isAuthorized)
+    return this.showsSignInStatus() || this.passesStraightOn()
   }
 
   /** A blocked window.open() returns null, or a window that is closed / has no `closed` flag. */
@@ -414,7 +428,7 @@ export class EzpAuth {
     if (this.codeExchangePending) return
 
     if (this.hidelogin) {
-      if (authStore.state.isAuthorized) {
+      if (this.passesStraightOn()) {
         // Already signed in: no sign-in popup is needed, so skip straight to the
         // print options, whatever the trigger. Mirrors the authorized branch of
         // openSignInWindow (authURI isn't built when already authorized, so we
