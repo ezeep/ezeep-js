@@ -1,7 +1,9 @@
 import { E2EPage, EventSpy } from '@stencil/core/testing'
 import {
   PRINTERS,
+  PRINTER_PROPERTIES,
   PRINT_HOST,
+  SELECT,
   chooseFiles,
   click,
   currentStatus,
@@ -10,6 +12,7 @@ import {
   getCalls,
   getPopup,
   getStorage,
+  jsonBody,
   liveTokenRenewals,
   moveWidget,
   openPrinting,
@@ -20,6 +23,7 @@ import {
   providerRequests,
   releaseProvider,
   removeFiles,
+  selectValue,
   setProvider,
   updateBackend,
   waitFor,
@@ -700,6 +704,17 @@ describe('ezp-printing with a provider replaced while the print options are open
   afterAll(removeFiles)
 
   const NEW_TOKEN = 'host-token-2'
+  /** The account the new function is for: other printers, another user. */
+  const NEW_PRINTER = { id: 'printer-b', name: 'Branch Laser', location: 'Hamburg', is_queue: false }
+  const NEW_USER = 'Max Mustermann'
+  const switchable = {
+    hostTokens: [HOST_TOKEN, NEW_TOKEN],
+    tokenProvider: { answer: HOST_TOKEN },
+    printers: [PRINTERS[0]],
+    printerProperties: { ...PRINTER_PROPERTIES, [NEW_PRINTER.id]: PRINTER_PROPERTIES['printer-1'] },
+    accounts: { [NEW_TOKEN]: { printers: [NEW_PRINTER], user: { display_name: NEW_USER } } },
+    attrs: { hidelogin: true },
+  }
 
   /** Wait until a print has an outcome on the print options, and say which. */
   async function printOutcome(page: E2EPage): Promise<string | null> {
@@ -724,21 +739,40 @@ describe('ezp-printing with a provider replaced while the print options are open
     await allAnswered(page)
   }
 
+  /** The printer and the user name the print options show. */
+  async function shownAccount(page: E2EPage): Promise<{ printer: string | null; user: unknown }> {
+    const menu = await page.find(MENU)
+    return {
+      printer: await selectValue(page, SELECT.printer),
+      user: menu ? await menu.getProperty('name') : null,
+    }
+  }
+
+  /** Wait, up to 10 s, for the print options to show `wanted`; say what they show then. */
+  async function shownAccountWithin(
+    page: E2EPage,
+    wanted: { printer: string; user: string },
+  ): Promise<{ printer: string | null; user: unknown }> {
+    const deadline = Date.now() + 10000
+    let shown = await shownAccount(page)
+    while (JSON.stringify(shown) !== JSON.stringify(wanted) && Date.now() < deadline) {
+      await pause(100)
+      shown = await shownAccount(page)
+    }
+    return shown
+  }
+
   it.each([
     ['takes 1.5 s to answer', true],
     ['answers at once', false],
   ])(
-    'sends nothing with the replaced provider’s token, and prints with the new one’s, when the new one %s',
+    'loads the print options again for the new function’s account, and prints there with its token, when it %s',
     async (_, slow) => {
-      const page = await openPrinting({
-        hostTokens: [HOST_TOKEN, NEW_TOKEN],
-        tokenProvider: { answer: HOST_TOKEN },
-        printers: [PRINTERS[0]],
-        attrs: { hidelogin: true },
-      })
+      const page = await openPrinting(switchable)
       await continueWith(page)
       await waitForPrintOptions(page)
       await allAnswered(page)
+      expect(await shownAccount(page)).toEqual({ printer: 'Office Laser', user: 'Erika Mustermann' })
       const asked = await providerCalls(page)
       const sent = (await getCalls(page)).length
 
@@ -773,13 +807,15 @@ describe('ezp-printing with a provider replaced while the print options are open
         await page.evaluate(() =>
           (window as any).__newProvider.held.splice(0).forEach((resolve: () => void) => resolve()),
         )
-        await signedInWith(page, NEW_TOKEN)
-        // Retry, as after any print that failed for want of a token.
-        await click(page, `${OPTIONS} >>> ezp-status >>> ezp-text-button.primary`)
-      } else {
-        await signedInWith(page, NEW_TOKEN)
-        await click(page, `${OPTIONS} >>> #print`)
       }
+      await signedInWith(page, NEW_TOKEN)
+
+      // The print options are those of the account the new function is for.
+      const wanted = { printer: NEW_PRINTER.name, user: NEW_USER }
+      expect(await shownAccountWithin(page, wanted)).toEqual(wanted)
+      await waitForPrintOptions(page)
+      await allAnswered(page)
+      await click(page, `${OPTIONS} >>> #print`)
 
       expect(await printOutcome(page)).toBe('print-success')
       // The replaced function is not asked again, and its token is not sent.
@@ -788,14 +824,46 @@ describe('ezp-printing with a provider replaced while the print options are open
         .slice(sent)
         .filter((made) => !['AccessToken', 'BlobUpload'].includes(made.route))
       since.forEach((made) => expect(made.headers.authorization).not.toBe(`Bearer ${HOST_TOKEN}`))
-      for (const route of ['PrepareUpload', 'Print', 'Status']) {
+      for (const route of ['GetPrinter', 'UserInfo', 'PrepareUpload', 'Print', 'Status']) {
         const calls = since.filter((made) => made.route === route)
         expect(calls.length).toBeGreaterThan(0)
         expect(calls[calls.length - 1].headers.authorization).toBe(`Bearer ${NEW_TOKEN}`)
       }
+      // The job went to the new account's printer.
+      const prints = since.filter((made) => made.route === 'Print')
+      prints.forEach((made) => expect(jsonBody(made).printerid).toBe(NEW_PRINTER.id))
     },
     60000,
   )
+
+  it('keeps the print options as they are when the same function renews its token', async () => {
+    const page = await openPrinting({ ...switchable, hostTokens: [HOST_TOKEN, FRESH] })
+    await continueWith(page)
+    await waitForPrintOptions(page)
+    await allAnswered(page)
+    // Marks the print options shown now, to tell whether they were replaced.
+    await page.$eval('ezp-printing', (el: any) => {
+      el.shadowRoot.querySelector('ezp-printer-selection').__seen = true
+    })
+    const loads = (await getCalls(page, 'GetPrinter')).length
+
+    // The same function answers with a new token, at the 30-minute renewal
+    // and when the host calls checkAuth(), which a session check accepts.
+    await setProvider(page, { answer: FRESH })
+    await fireTokenRenewal(page)
+    expect(await call<boolean>(page, 'checkAuth')).toBe(true)
+    await signedInWith(page, FRESH)
+    await pause(500)
+
+    expect(
+      await page.$eval(
+        'ezp-printing',
+        (el: any) => el.shadowRoot.querySelector('ezp-printer-selection')?.__seen === true,
+      ),
+    ).toBe(true)
+    expect(await getCalls(page, 'GetPrinter')).toHaveLength(loads)
+    expect(await shownAccount(page)).toEqual({ printer: 'Office Laser', user: 'Erika Mustermann' })
+  })
 })
 
 describe('ezp-printing sign-in, without a token provider (e2e)', () => {
@@ -1350,11 +1418,13 @@ describe('ezp-printing with a stored sign-in hint, without a token provider (e2e
    * signed in, from their last visit, and holds a refresh token: one the
    * backend accepts, or one it no longer does (expired, or signed out
    * elsewhere). Every answer is held back, and the flow is opened while the
-   * start-up refresh is still out.
+   * start-up refresh is still out, or, with `afterRefresh`, once the refresh
+   * is back and while the session check is still out.
    */
   async function reloadAndOpen(
     attrs: Record<string, string | boolean>,
     refreshToken: 'accepted' | 'rejected',
+    afterRefresh = false,
   ): Promise<{ page: E2EPage; successes: EventSpy }> {
     const page = await openPrinting({
       signedIn: refreshToken === 'accepted',
@@ -1379,11 +1449,28 @@ describe('ezp-printing with a stored sign-in hint, without a token provider (e2e
       { timeout: 30000 },
     )
     const successes = await page.spyOnEvent('authSuccess')
+    if (afterRefresh) {
+      await page.waitForFunction(
+        () => {
+          const calls = (window as any).__ezpMock.calls as Array<{ route: string; done: boolean }>
+          return (
+            calls.some((made) => made.route === 'AccessToken' && made.done) &&
+            calls.some((made) => made.route === 'GetConfiguration' && !made.done)
+          )
+        },
+        { timeout: 30000 },
+      )
+    }
     await call(page, 'open')
 
-    // What these tests are about: the flow starts before the refresh is back.
+    // What these tests are about: the flow starts before the refresh is back,
+    // or after it and before the session check is.
     const grants = await getCalls(page, 'AccessToken')
-    expect(grants.map((made) => made.done)).toEqual([false])
+    expect(grants.map((made) => made.done)).toEqual([afterRefresh])
+    if (afterRefresh) {
+      const checks = await getCalls(page, 'GetConfiguration')
+      expect(checks.map((made) => made.done)).toEqual([false])
+    }
     return { page, successes }
   }
 
@@ -1449,6 +1536,53 @@ describe('ezp-printing with a stored sign-in hint, without a token provider (e2e
       printers.forEach((made) => expect(made.headers.authorization).toBe(`Bearer ${accessToken}`))
       // The pop-up has nothing left to do: it is closed.
       expect((await getPopup(page)).closes).toBe(step === 'status' ? 1 : 0)
+    },
+    SLOW_TEST_MS,
+  )
+
+  // Opened after the refresh is back, while the check is out, `isAuthorized`
+  // already holds the stored hint. `button` and `file` go on with it, as they
+  // do without this change; these tests are about `custom`.
+  it(
+    'trigger="custom" with hidelogin stays on the sign-in step when opened after the stored refresh token was turned down',
+    async () => {
+      const { page, successes } = await reloadAndOpen(
+        { trigger: 'custom', hidelogin: true },
+        'rejected',
+        true,
+      )
+      await allAnswered(page)
+      await pause(500)
+
+      expect(await shownNow(page)).toBe('dialog:login')
+      expect(await getCalls(page, 'GetPrinter')).toEqual([])
+      expect(successes).toHaveReceivedEventTimes(0)
+      expect(await getAuthState(page)).toEqual({ isAuthorized: false, accessToken: '' })
+      expect((await getPopup(page)).opens).toBe(0)
+    },
+    SLOW_TEST_MS,
+  )
+
+  it(
+    'trigger="custom" with hidelogin goes on with the stored session when opened after its refresh is back',
+    async () => {
+      const { page, successes } = await reloadAndOpen(
+        { trigger: 'custom', hidelogin: true },
+        'accepted',
+        true,
+      )
+      await updateBackend(page, { delay: 0 })
+      await waitForPrintOptions(page)
+      await allAnswered(page)
+      await pause(500)
+
+      expect(successes).toHaveReceivedEventTimes(1)
+      expect((await getPopup(page)).opens).toBe(0)
+      const { accessToken } = await getAuthState(page)
+      expect(accessToken).toMatch(/^access-token-\d+$/)
+      const printers = await getCalls(page, 'GetPrinter')
+      expect(printers.length).toBeGreaterThan(0)
+      printers.forEach((made) => expect(made.headers.authorization).toBe(`Bearer ${accessToken}`))
     },
     SLOW_TEST_MS,
   )

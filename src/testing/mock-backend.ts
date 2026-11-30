@@ -92,6 +92,17 @@ export interface MockBackendOptions {
    * from the host page's own sign-in (see `tokenProvider` of `openPrinting`).
    */
   hostTokens?: string[]
+  /**
+   * Another account's `printers` and `user`, by the access token a request is
+   * made with, as when the host page switches its user's account. Requests
+   * with any other token get the ones above.
+   */
+  accounts?: Record<string, MockAccount>
+}
+
+export interface MockAccount {
+  printers?: MockPrinter[]
+  user?: { display_name: string; preferred_language?: string | null }
 }
 
 export const PRINTERS: MockPrinter[] = [
@@ -162,6 +173,7 @@ const DEFAULTS: Required<MockBackendOptions> = {
   popup: 'iframe',
   delay: 0,
   hostTokens: [],
+  accounts: {},
 }
 
 /**
@@ -308,13 +320,14 @@ function installMockBackend(
     }
 
     const current = mock.options
+    const account = current.accounts[bearer] ?? {}
     switch (name) {
       case 'UserInfo':
-        return json(current.user)
+        return json(account.user ?? current.user)
       case 'GetConfiguration':
         return json({ System: { FILEEXT: current.fileExtensions } })
       case 'GetPrinter':
-        return json(current.printers)
+        return json(account.printers ?? current.printers)
       case 'GetPrinterProperties': {
         const id = url.searchParams.get('id')
         const all = current.printerProperties

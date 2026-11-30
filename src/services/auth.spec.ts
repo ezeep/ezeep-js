@@ -818,6 +818,42 @@ describe('EzpAuthorizationService renewAccessToken', () => {
     expect(usesProvidedToken()).toBe(false)
   })
 
+  it('counts a confirmed session from another function as a change of account, not one the same function renewed', async () => {
+    /** A session check that accepts the token held now, as `ezp-printing` runs it. */
+    const accepted = () => {
+      authStore.state.isAuthorized = true
+      confirmSession()
+    }
+    const providerA = jest.fn(() => Promise.resolve('HOST-A'))
+    setTokenProvider(owner, providerA)
+    await newService().renewAccessToken()
+    accepted()
+    const start = authStore.state.accountChanges
+    expect(start).toEqual(expect.any(Number))
+
+    // The same function renews, also after its token was rejected and the
+    // widget was signed out for a moment: the same account.
+    providerA.mockResolvedValueOnce('HOST-A2')
+    await newService().renewAccessToken()
+    accepted()
+    authStore.state.isAuthorized = false
+    accepted()
+    expect(authStore.state.accountChanges).toBe(start)
+
+    // A different function: once its token is in and accepted, not before.
+    setTokenProvider(owner, () => Promise.resolve('HOST-B'))
+    await newService().renewAccessToken()
+    expect(authStore.state.accountChanges).toBe(start)
+    accepted()
+    expect(authStore.state.accountChanges).toBe(start + 1)
+
+    // Withdrawn, and a session of the widget's own takes over.
+    setTokenProvider(owner)
+    authStore.state.accessToken = 'OWN'
+    accepted()
+    expect(authStore.state.accountChanges).toBe(start + 2)
+  })
+
   it('keeps asking the provider of an element that is still there', async () => {
     const other = {}
     setTokenProvider(other, () => Promise.resolve('OTHER'))
