@@ -79,6 +79,10 @@ What the widget does with it
   is closed when the flow moves on, and a code it sends afterwards is
   ignored. A `code` the host handed in that could not be exchanged yet still
   holds the flow on the sign-in dialog, since it may be for another account.
+  The same holds without a provider. There too only that check, or a sign-in
+  through the pop-up, moves the flow on, so a session the widget remembers
+  from an earlier visit counts once the check has accepted it, and one the
+  API no longer accepts leaves the sign-in step as it was.
 - `logOut()` signs the user out of the widget only. The next flow asks the
   provider again, so have it answer `null` to keep the user signed out. For
   the same reason the user menu in the print options does not show "Log out"

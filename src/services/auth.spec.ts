@@ -1,6 +1,8 @@
 import authStore, {
   EzpAuthorizationService,
+  confirmSession,
   hasTokenProvider,
+  onSessionConfirmed,
   usesProvidedToken,
   sendCodeToParentWindow,
   setTokenProvider,
@@ -180,6 +182,47 @@ describe('EzpAuthorizationService — token exchange', () => {
 
     expect(authStore.state.accessToken).toBe('')
     expect(authStore.state.isAuthorized).toBe(false)
+  })
+
+  it('confirms the session for a code exchange, not for a refresh grant or a refused code', async () => {
+    const confirmed = jest.fn()
+    const stop = onSessionConfirmed(confirmed)
+    try {
+      authStore.state.refreshToken = 'old-RT'
+      fetchMock.mockReturnValue(tokenResponse({ access_token: 'AT2', refresh_token: 'RT2' }))
+      await newService().refreshTokens()
+      expect(authStore.state.isAuthorized).toBe(true)
+      expect(confirmed).not.toHaveBeenCalled()
+
+      authStore.state.code = 'expired-code'
+      fetchMock.mockReturnValue(tokenResponse({ error: 'invalid_grant' }))
+      await expect(newService().getAccessToken()).resolves.toBe(false)
+      expect(confirmed).not.toHaveBeenCalled()
+
+      authStore.state.code = 'auth-code'
+      fetchMock.mockReturnValue(tokenResponse({ access_token: 'AT3', refresh_token: 'RT3' }))
+      await expect(newService().getAccessToken()).resolves.toBe(true)
+      expect(confirmed).toHaveBeenCalledTimes(1)
+
+      // A check that accepts the same session again has nothing new to say.
+      confirmSession()
+      expect(confirmed).toHaveBeenCalledTimes(1)
+
+      // Signed out in between: the next confirmation is news again.
+      authStore.state.isAuthorized = false
+      authStore.state.isAuthorized = true
+      expect(confirmed).toHaveBeenCalledTimes(1)
+      confirmSession()
+      expect(confirmed).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+    }
+
+    // Unsubscribed: not told any more.
+    authStore.state.isAuthorized = false
+    authStore.state.isAuthorized = true
+    confirmSession()
+    expect(confirmed).toHaveBeenCalledTimes(2)
   })
 
   it('revokeRefreshToken posts the token to the revoke endpoint', () => {

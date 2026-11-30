@@ -13,6 +13,7 @@ import {
 import authStore, {
   EzpAuthorizationService,
   TokenProvider,
+  confirmSession,
   hasTokenProvider,
   rememberRejectedToken,
   sendCodeToParentWindow,
@@ -414,6 +415,10 @@ export class EzpPrinting {
     // visit left in localStorage says nothing about it.
     const persistsSession = !hasTokenProvider()
 
+    // Until the check below answers, go by what the last visit stored, as
+    // before: a click meanwhile goes straight on for a user who was signed
+    // in. It is only a hint, though. The refresh token may have been turned
+    // down above, so it never counts as a confirmed session.
     if (persistsSession && storage.hasIsAuthorized()) {
       authStore.state.isAuthorized = storage.getIsAuthorized()
     }
@@ -442,6 +447,10 @@ export class EzpPrinting {
 
     authStore.state.isAuthorized = status === 'ok'
     if (persistsSession) storage.setIsAuthorized(authStore.state.isAuthorized)
+    // Only now is the session known to be good. The hint copied above, or a
+    // refresh grant, may have set `isAuthorized` already; neither moves on a
+    // sign-in step that is waiting (see `confirmSession`).
+    if (status === 'ok') confirmSession()
 
     return authStore.state.isAuthorized
   }

@@ -113,6 +113,7 @@ export class EzpAuthorizationService {
           this.persistTokens(data.access_token, data.refresh_token)
           // Remember which code produced this session: it is spent now.
           authStore.state.exchangedCode = authStore.state.code
+          confirmSession()
           return true
         }
         if (data.error === 'invalid_grant') return false
@@ -180,10 +181,10 @@ export class EzpAuthorizationService {
       rejectedToken = ''
       authStore.state.accessToken = answer.token
       // Not signed in on the strength of this alone: the API may still turn
-      // the token down, and a sign-in step that is waiting moves on as soon
-      // as the widget counts as signed in. The session check that follows
-      // decides (see `checkAuth` of `ezp-printing`). Signed in already, the
-      // widget stays so with the new token; a 401 asks again.
+      // the token down. The session check that follows decides, and confirms
+      // the session for a sign-in step that is waiting (see `checkAuth` of
+      // `ezp-printing`). Signed in already, the widget stays so with the new
+      // token; a 401 asks again.
       return
     }
 
@@ -426,6 +427,43 @@ export function setPendingAuthCheck(check: Promise<unknown>): void {
     if (authCheck === check) authCheck = undefined
   }
   check.then(settle, settle)
+}
+
+/**
+ * Whether a session check or a code exchange has confirmed the session in the
+ * store since the widget was last signed out.
+ */
+let sessionConfirmed = false
+const sessionConfirmedListeners = new Set<() => void>()
+
+// Signed out, by a failed check, a logout or a provider that went: a session
+// after that has to be confirmed afresh.
+authStore.onChange('isAuthorized', (signedIn) => {
+  if (!signedIn) sessionConfirmed = false
+})
+
+/**
+ * Say that the session in the store is confirmed: a session check has just
+ * accepted its token, or a code exchange has just issued it. `isAuthorized`
+ * alone doesn't say as much. Without a provider it holds the hint an earlier
+ * visit left in `localStorage` while the check is still out, and a refresh
+ * grant sets it before the check has seen the new token. A sign-in step that
+ * is waiting moves on for this, and only for this. Listeners hear of a
+ * session that has just become confirmed, not of every check that accepts
+ * the same one again.
+ */
+export function confirmSession(): void {
+  if (sessionConfirmed) return
+  sessionConfirmed = true
+  sessionConfirmedListeners.forEach((listener) => listener())
+}
+
+/** Be told when a session becomes confirmed (see `confirmSession`). Returns the unsubscribe. */
+export function onSessionConfirmed(listener: () => void): () => void {
+  sessionConfirmedListeners.add(listener)
+  return () => {
+    sessionConfirmedListeners.delete(listener)
+  }
 }
 
 export function sendCodeToParentWindow() {

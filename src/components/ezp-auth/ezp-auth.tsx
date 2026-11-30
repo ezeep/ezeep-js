@@ -1,5 +1,5 @@
 import { Component, Host, h, Prop, State, Event, EventEmitter, Listen } from '@stencil/core'
-import { EzpAuthorizationService, pendingAuthCheck } from '../../services/auth'
+import { EzpAuthorizationService, onSessionConfirmed, pendingAuthCheck } from '../../services/auth'
 import authStore from '../../services/auth'
 import { subscribeToLanguageChange } from '../../utils/utils'
 import i18next from 'i18next'
@@ -114,10 +114,10 @@ export class EzpAuth {
   connectedCallback() {
     this.removed = false
     this.unsubscribeLanguage = subscribeToLanguageChange(this)
-    this.unsubscribeSession = authStore.onChange('isAuthorized', (signedIn) => {
-      // After the change is through: it is made in the middle of a renewal
-      // or a token exchange, which may still have more to do.
-      if (signedIn) Promise.resolve().then(() => this.signedInMeanwhile())
+    this.unsubscribeSession = onSessionConfirmed(() => {
+      // After the check or the exchange is through: it may still have more
+      // to do once it has said so.
+      Promise.resolve().then(() => this.signedInMeanwhile())
     })
   }
 
@@ -130,15 +130,22 @@ export class EzpAuth {
   }
 
   /**
-   * The widget became signed in while the user was being asked to: a session
-   * check accepted the token the provider gave at the 30-minute renewal, for
-   * a new `tokenProvider` or in the host's `checkAuth()`. A provider's token
-   * counts only once a check accepts it (see `renewAccessToken`), so one the
-   * API turns down leaves the sign-in step as it was, and nothing here starts
-   * a check of its own. Nothing is left to sign in to, so the flow moves on,
-   * as `decide()` would have had the session been there before. A host code
-   * that is still to be exchanged holds this too, as it holds `decide()`: it
-   * may be for another account.
+   * A session became confirmed while the user was being asked to sign in: a
+   * session check accepted the token, say the one the provider gave at the
+   * 30-minute renewal, for a new `tokenProvider` or in the host's
+   * `checkAuth()`, or a code exchange issued one. Nothing is left to sign in
+   * to, so the flow moves on, as `decide()` would have had the session been
+   * there before.
+   *
+   * Only a confirmation counts (see `confirmSession`), not `isAuthorized`
+   * turning true: without a provider that is also the hint from an earlier
+   * visit, copied while the start-up check is still out, which may be stale.
+   * So a token the API turns down leaves the sign-in step as it was, and
+   * nothing here starts a check of its own. A check that accepts a session
+   * confirmed before the step came up says nothing new either, so the dialog
+   * a signed-in user goes on from by its button stays up. A host code that is
+   * still to be exchanged holds this too, as it holds `decide()`: it may be
+   * for another account.
    */
   private signedInMeanwhile() {
     if (!this.decided || this.removed || this.codeExchangePending) return
