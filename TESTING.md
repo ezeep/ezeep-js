@@ -18,7 +18,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 
 ## What's covered today
 
-**Spec tests (306):**
+**Spec tests (308):**
 
 - [src/utils/printer.spec.ts](src/utils/printer.spec.ts) — `applyPrinterDefaults`,
   `classifyJobStatus`, tray detection. The core of the print-config → properties
@@ -34,7 +34,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 - [src/components/ezp-status/ezp-status.spec.tsx](src/components/ezp-status/ezp-status.spec.tsx)
   — conditional rendering + event payloads (`newSpecPage`).
 
-**E2E tests (276):** real headless Chromium, real components/services/stores,
+**E2E tests (277):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
@@ -69,8 +69,10 @@ faked network (see [E2E harness](#e2e-harness)).
   print there, while a new token from the same function reloads nothing), a
   session that turns up while the sign-in step waits (the flow moves on once
   the session check accepts the token, stays put when the API rejects it, an
-  open pop-up is closed, a host `code` still to be exchanged holds it, a
-  signed-in user's dialog stays when a check accepts the same session again), and
+  open pop-up is closed, a code from it whose exchange was still out doesn't
+  replace the host's token when it lands, a host `code` still to be exchanged
+  holds it, a signed-in user's dialog stays when a check accepts the same
+  session again), and
   the element moved or taken off and put back (still signed in, checked again,
   the 30-minute renewal still running, open print options still print, no
   session check without a provider). Without a provider, a reload that still
