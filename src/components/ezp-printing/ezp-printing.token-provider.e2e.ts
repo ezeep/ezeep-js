@@ -764,6 +764,42 @@ describe('ezp-printing signed in some other way during the sign-in step (e2e)', 
     await expectPrintOptionsWithHostToken(page)
   })
 
+  it.each([
+    ['the 30-minute renewal brings', 'renewal'],
+    ['the host sets a provider that has', 'new provider'],
+    ['the host calls checkAuth() and the provider has', 'checkAuth'],
+  ])(
+    'trigger="custom" with hidelogin stays on the login dialog when %s a token the API rejects',
+    async (_, how) => {
+      const page = await customLoginDialog()
+      const successes = await page.spyOnEvent('authSuccess')
+
+      // Say the host hands over a cached token that has just expired.
+      if (how === 'new provider') {
+        await page.$eval(
+          'ezp-printing',
+          (el: any, token) => (el.tokenProvider = () => Promise.resolve(token)),
+          REJECTED,
+        )
+      } else {
+        await setProvider(page, { answer: REJECTED })
+        if (how === 'renewal') expect(await fireTokenRenewal(page)).toBe(1)
+        else expect(await call<boolean>(page, 'checkAuth')).toBe(false)
+      }
+      await pause(500)
+      await allAnswered(page)
+      await pause(500)
+
+      expect(await shownNow(page)).toBe('dialog:login')
+      expect(await getCalls(page, 'GetPrinter')).toEqual([])
+      expect(successes).toHaveReceivedEventTimes(0)
+      expect(await getAuthState(page)).toEqual({ isAuthorized: false, accessToken: '' })
+      // Still usable: its button opens the sign-in pop-up.
+      await click(page, DIALOG_ACTION)
+      expect((await getPopup(page)).opens).toBe(1)
+    },
+  )
+
   it('closes the sign-in pop-up it opened, and a code from it afterwards changes nothing', async () => {
     const page = await customLoginDialog()
     const successes = await page.spyOnEvent('authSuccess')
@@ -978,6 +1014,24 @@ describe('ezp-printing moved to another parent (e2e)', () => {
     const grants = (await getCalls(page, 'AccessToken')).length
     expect(await fireTokenRenewal(page)).toBe(1)
     await waitForCall(page, 'AccessToken', grants + 1)
+  })
+
+  it('sends no session check when it is moved without a provider', async () => {
+    const page = await openPrinting({
+      signedIn: true,
+      printers: [PRINTERS[0]],
+      attrs: { trigger: 'custom', hidelogin: true, ...byUrl },
+    })
+    await allAnswered(page)
+    const sent = (await getCalls(page)).length
+
+    await moveWidget(page)
+    await pause(500)
+    await allAnswered(page)
+
+    // A move drops nothing without a provider, so there is nothing to check.
+    expect(await requestsSince(page, sent)).toEqual([])
+    expect((await getAuthState(page)).isAuthorized).toBe(true)
   })
 })
 

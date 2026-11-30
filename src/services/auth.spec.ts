@@ -246,11 +246,26 @@ describe('EzpAuthorizationService renewAccessToken', () => {
 
     expect(hasTokenProvider()).toBe(true)
     expect(authStore.state.accessToken).toBe('HOST')
-    expect(authStore.state.isAuthorized).toBe(true)
     expect(fetchMock).not.toHaveBeenCalled()
     for (const key of ['access_token', 'refreshToken', 'isAuthorized']) {
       expect(localStorage.getItem(key)).toBeNull()
     }
+  })
+
+  it('counts the provider’s token as signed in only once a session check has accepted it', async () => {
+    setTokenProvider(owner, () => Promise.resolve('HOST'))
+
+    // Not signed in before: the token may be one the API turns down.
+    await newService().renewAccessToken()
+    expect(authStore.state.accessToken).toBe('HOST')
+    expect(authStore.state.isAuthorized).toBe(false)
+
+    // Signed in, as a session check that accepted it leaves it: a renewal keeps that.
+    authStore.state.isAuthorized = true
+    setTokenProvider(owner, () => Promise.resolve('HOST-2'))
+    await newService().renewAccessToken()
+    expect(authStore.state.accessToken).toBe('HOST-2')
+    expect(authStore.state.isAuthorized).toBe(true)
   })
 
   it('asks the provider once for callers that come while it is answering', async () => {
@@ -290,6 +305,8 @@ describe('EzpAuthorizationService renewAccessToken', () => {
     let next: () => Promise<string | null> = () => Promise.resolve('HOST')
     setTokenProvider(owner, () => next())
     await newService().renewAccessToken()
+    // As the session check that accepted it leaves it.
+    authStore.state.isAuthorized = true
 
     // Say the host's token source fails for a moment while the print options are open.
     next = () => Promise.reject(new Error('offline'))
@@ -310,6 +327,8 @@ describe('EzpAuthorizationService renewAccessToken', () => {
       let hang = false
       setTokenProvider(owner, () => (hang ? new Promise<string>(() => undefined) : Promise.resolve('HOST')))
       await newService().renewAccessToken()
+      // As the session check that accepted it leaves it.
+      authStore.state.isAuthorized = true
 
       hang = true
       const renewed = newService().renewAccessToken()
@@ -568,7 +587,8 @@ describe('EzpAuthorizationService renewAccessToken', () => {
     answerNew('NEW')
     expect(await renewed).toBe('NEW')
     await recheck
-    expect(authStore.state.isAuthorized).toBe(true)
+    // Signed in once the flow's session check accepts it, not before.
+    expect(authStore.state.isAuthorized).toBe(false)
     // Both callers shared the one question to the new provider.
     expect(current).toHaveBeenCalledTimes(1)
   })
