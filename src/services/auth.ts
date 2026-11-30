@@ -126,7 +126,8 @@ export class EzpAuthorizationService {
    * Put a new access token into the store, from wherever this page gets one.
    *
    * With a host token provider (see `setTokenProvider`) the provider is asked.
-   * Its token is kept in memory only; nothing is written to localStorage. When
+   * Its token is kept in memory only; nothing is written to localStorage, and
+   * it counts as signed in once a session check has accepted it. When
    * it answers `null` the token it gave is dropped, and a session of the
    * widget's own, if one is stored, is refreshed instead. When it rejects or
    * does not answer in time, a token it gave earlier is kept; without one this
@@ -178,7 +179,11 @@ export class EzpAuthorizationService {
       providedToken = answer.token
       rejectedToken = ''
       authStore.state.accessToken = answer.token
-      authStore.state.isAuthorized = true
+      // Not signed in on the strength of this alone: the API may still turn
+      // the token down, and a sign-in step that is waiting moves on as soon
+      // as the widget counts as signed in. The session check that follows
+      // decides (see `checkAuth` of `ezp-printing`). Signed in already, the
+      // widget stays so with the new token; a 401 asks again.
       return
     }
 

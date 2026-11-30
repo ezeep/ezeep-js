@@ -130,9 +130,12 @@ export class EzpAuth {
   }
 
   /**
-   * The widget became signed in while the user was being asked to: the
-   * 30-minute renewal, a new `tokenProvider` or the host's `checkAuth()`
-   * found a session. Nothing is left to sign in to, so the flow moves on,
+   * The widget became signed in while the user was being asked to: a session
+   * check accepted the token the provider gave at the 30-minute renewal, for
+   * a new `tokenProvider` or in the host's `checkAuth()`. A provider's token
+   * counts only once a check accepts it (see `renewAccessToken`), so one the
+   * API turns down leaves the sign-in step as it was, and nothing here starts
+   * a check of its own. Nothing is left to sign in to, so the flow moves on,
    * as `decide()` would have had the session been there before. A host code
    * that is still to be exchanged holds this too, as it holds `decide()`: it
    * may be for another account.

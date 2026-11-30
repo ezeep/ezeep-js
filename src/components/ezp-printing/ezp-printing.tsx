@@ -18,6 +18,7 @@ import authStore, {
   sendCodeToParentWindow,
   setPendingAuthCheck,
   setTokenProvider,
+  usesProvidedToken,
 } from '../../services/auth'
 import printStore, { EzpPrintService } from '../../services/print'
 import userStore, { EzpUserService } from '../../services/user'
@@ -473,10 +474,25 @@ export class EzpPrinting {
     if (this.tokenRefreshInterval) clearInterval(this.tokenRefreshInterval)
     const authService = new EzpAuthorizationService(this.redirecturi, this.clientid)
     this.tokenRefreshInterval = setInterval(() => {
-      authService.renewAccessToken().catch(() => {
-        // Best-effort: the next interval, or the next flow, tries again.
-      })
+      authService
+        .renewAccessToken()
+        .then(() => this.checkProvidedToken())
+        .catch(() => {
+          // Best-effort: the next interval, or the next flow, tries again.
+        })
     }, seconds * 1000)
+  }
+
+  /**
+   * After the 30-minute renewal: a token the provider has just given a
+   * widget that was not signed in counts only once the API accepts it (see
+   * `renewAccessToken`), so check it. That check is also what moves on a
+   * sign-in step that is waiting for the user. Signed in already, or without
+   * the provider's token, nothing is sent.
+   */
+  private async checkProvidedToken(): Promise<void> {
+    if (authStore.state.isAuthorized || !usesProvidedToken()) return
+    await this.runAuthCheck({ renew: false, mayRetry: true })
   }
 
   connectedCallback() {
@@ -489,16 +505,17 @@ export class EzpPrinting {
 
   /**
    * Back on the page, after a move or after being taken off and put back.
-   * `componentDidLoad` doesn't run again, so the periodic renewal starts here,
-   * and the session is checked again: the host's user may have signed in, out
-   * or switched meanwhile, and a token dropped while the element was off the
-   * page has to come back. The print options, which load again as well, wait
-   * for that check, as `ezp-auth` waits for the one `open()` starts.
+   * `componentDidLoad` doesn't run again, so the periodic renewal starts here.
+   * With a provider the session is checked again: the host's user may have
+   * signed in, out or switched meanwhile, and a token dropped while the
+   * element was off the page has to come back. The print options, which load
+   * again as well, wait for that check, as `ezp-auth` waits for the one
+   * `open()` starts. Without a provider nothing was dropped, so nothing is
+   * checked.
    */
   private resume() {
     this.refreshTokensPeriodically(TOKEN_REFRESH_INTERVAL_S)
-    const check = this.checkAuth()
-    if (hasTokenProvider()) setPendingAuthCheck(check)
+    if (hasTokenProvider()) setPendingAuthCheck(this.checkAuth())
   }
 
   async componentWillLoad() {

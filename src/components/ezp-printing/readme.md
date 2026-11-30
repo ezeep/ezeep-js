@@ -71,10 +71,12 @@ What the widget does with it
   opens it. Without a provider nothing waits, and the pop-up opens at once as
   before.
 - While the sign-in step waits for the user, a session that turns up another
-  way moves the flow on to the print options by itself: the provider has a
-  token at the 30-minute renewal, the host sets a new `tokenProvider`, or the
-  host calls `checkAuth()`, say right after its own sign-in. A sign-in pop-up
-  that is still open is closed then, and a code it sends afterwards is
+  way moves the flow on to the print options by itself, once the widget's
+  check of the session has accepted its token: the provider has a token at
+  the 30-minute renewal, the host sets a new `tokenProvider`, or the host
+  calls `checkAuth()`, say right after its own sign-in. A token the API turns
+  down leaves the sign-in step as it was. A sign-in pop-up that is still open
+  is closed when the flow moves on, and a code it sends afterwards is
   ignored. A `code` the host handed in that could not be exchanged yet still
   holds the flow on the sign-in dialog, since it may be for another account.
 - `logOut()` signs the user out of the widget only. The next flow asks the
@@ -98,6 +100,8 @@ What the widget does with it
   element comes back on the page, moved or put back later, it checks the
   session again (which asks the provider) and starts its 30-minute renewal
   again. Print options that were open load again once that check is in.
+  Without a provider a move drops nothing, so the widget only starts its
+  30-minute refresh again and sends no request for it.
 
 <!-- Auto Generated Below -->
 
