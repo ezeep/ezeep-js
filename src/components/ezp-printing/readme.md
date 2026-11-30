@@ -35,7 +35,12 @@ What the function has to do
   time it needs a token it asks again.
 - Answer `null` when nobody is signed in, and only then. The widget then
   forgets the token it was given and falls back to its own sign-in, as without
-  a provider.
+  a provider. That includes a session of the widget's own that is stored on
+  this browser from an earlier sign-in through the widget's pop-up: the widget
+  uses it without asking, and it may be another person's. The same goes for a
+  rejection or a wait that runs out when there is no token to keep (see the
+  next point). A host that doesn't want that should clear that session, by
+  calling `logOut()` when its own user signs out or switches account.
 - Reject when the token can't be had just now, say the host's own token
   service can't be reached. The widget keeps the token the same function gave
   earlier, so a flow that is under way carries on with it, until the next
@@ -71,7 +76,10 @@ What the widget does with it
   straight away: the flow waited for the provider, and after that wait a
   browser may block a pop-up the user's click opened. The dialog's button
   opens it. Without a provider nothing waits, and the pop-up opens at once as
-  before.
+  before. Also without a provider, `trigger="custom"` goes straight on only
+  once the widget holds a token for the session it remembers from an earlier
+  visit, not on the stored hint alone; until then it shows the sign-in dialog,
+  as before.
 - While the sign-in step waits for the user, a session that turns up another
   way moves the flow on to the print options by itself, once the widget's
   check of the session has accepted its token: the provider has a token at
@@ -99,9 +107,14 @@ What the widget does with it
   environment switch, so the widget stops using the previous function's
   token as soon as the new one is set, and waits for the new one's answer. A
   flow that is starting waits for that answer too. Print options that are
-  open stay open, but a print started before the new function has answered
-  fails with "Print failed", and Retry works once it has answered. Setting
-  the same function again changes nothing.
+  open stay open meanwhile, and a print started before the new function has
+  answered fails with "Print failed". Once the widget's check of the session
+  has accepted the new function's token, the print options load again for
+  that account: its printers, its user's name and the printer selected. The
+  same happens when a session of the widget's own takes over from the
+  provider's token, or the other way round. A new token from the same
+  function loads nothing again, and setting the same function again changes
+  nothing.
 - Setting `tokenProvider` to `undefined`, or taking the element off the page,
   makes the widget forget that provider and the token it gave, unless
   another element on the page still has the same function. A check of the
