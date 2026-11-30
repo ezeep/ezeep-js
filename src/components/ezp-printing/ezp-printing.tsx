@@ -654,7 +654,12 @@ export class EzpPrinting {
             code={this.code}
           ></ezp-auth>
         ) : this.printOpen ? (
+          /* Keyed by the account: when a session from someone else is
+             confirmed, say after the host replaced its provider, the print
+             options are made anew and load that account's printers, user and
+             selection, rather than keep the previous account's. */
           <ezp-printer-selection
+            key={authStore.state.accountChanges}
             clientID={this.clientid}
             redirectURI={this.redirecturi}
             filename={this.filename}

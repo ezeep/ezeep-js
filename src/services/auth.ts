@@ -296,6 +296,13 @@ const authStore = createStore({
   redirectUri: '',
   authUri: '',
   clientID: '',
+  /**
+   * Goes up each time a session is confirmed that someone else gave than the
+   * one confirmed before, say a function the host replaced its provider
+   * with (see `confirmSession`). What open print options loaded was for the
+   * previous account; they load again when this changes.
+   */
+  accountChanges: 0,
 })
 
 export default authStore
@@ -455,6 +462,11 @@ export function setPendingAuthCheck(check: Promise<unknown>): void {
  * store since the widget was last signed out.
  */
 let sessionConfirmed = false
+/**
+ * Who gave the token of the session confirmed last: the provider's function,
+ * or `undefined` for a session of the widget's own.
+ */
+let confirmedFrom: TokenProvider | undefined
 const sessionConfirmedListeners = new Set<() => void>()
 
 // Signed out, by a failed check, a logout or a provider that went: a session
@@ -472,8 +484,18 @@ authStore.onChange('isAuthorized', (signedIn) => {
  * is waiting moves on for this, and only for this. Listeners hear of a
  * session that has just become confirmed, not of every check that accepts
  * the same one again.
+ *
+ * A session from someone else than the one confirmed before counts as a
+ * change of account (`accountChanges`): another function, or a session of
+ * the widget's own in place of the provider's, or the other way round. A
+ * new token from the same function is the same account.
  */
 export function confirmSession(): void {
+  const from = usesProvidedToken() ? providedBy : undefined
+  if (from !== confirmedFrom) {
+    confirmedFrom = from
+    authStore.state.accountChanges++
+  }
   if (sessionConfirmed) return
   sessionConfirmed = true
   sessionConfirmedListeners.forEach((listener) => listener())
