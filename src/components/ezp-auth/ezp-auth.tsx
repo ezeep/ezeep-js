@@ -316,12 +316,15 @@ export class EzpAuth {
    *
    * Resolves to what happened: `signed-in`; `rejected` when the endpoint
    * refused the code itself; `failed` when the attempt did not get that far
-   * (network or server error), so the code is still unsettled.
+   * (network or server error), so the code is still unsettled. `hostCode` for
+   * the code the host handed in (see `getAccessToken`).
    */
-  private async exchangeCode(): Promise<'signed-in' | 'rejected' | 'failed'> {
+  private async exchangeCode({ hostCode = false } = {}): Promise<
+    'signed-in' | 'rejected' | 'failed'
+  > {
     let outcome: 'signed-in' | 'rejected' | 'failed'
     try {
-      outcome = (await this.auth.getAccessToken()) === true ? 'signed-in' : 'rejected'
+      outcome = (await this.auth.getAccessToken({ hostCode })) === true ? 'signed-in' : 'rejected'
     } catch {
       outcome = 'failed'
     }
@@ -352,7 +355,7 @@ export class EzpAuth {
    */
   private async exchangeHostCode(): Promise<'signed-in' | 'rejected' | 'failed'> {
     authStore.state.code = this.code
-    const outcome = await this.exchangeCode()
+    const outcome = await this.exchangeCode({ hostCode: true })
     this.codeExchangePending = outcome === 'failed'
     return outcome
   }

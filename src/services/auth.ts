@@ -84,6 +84,13 @@ export class EzpAuthorizationService {
     storage.setIsAuthorized(true)
   }
 
+  /** Keep only the refresh token of a new session, as the fallback (see `refreshTokens`). */
+  private keepRefreshToken(refreshToken: string) {
+    this.refreshToken = refreshToken
+    authStore.state.refreshToken = refreshToken
+    storage.setRefreshToken(refreshToken)
+  }
+
   /**
    * Exchange the authorization code for tokens. Three outcomes, which callers
    * must be able to tell apart:
@@ -93,8 +100,15 @@ export class EzpAuthorizationService {
    *   expired, already used, wrong verifier). Trying again cannot help;
    * - rejects: nothing is known about the code — the request never completed,
    *   or the endpoint answered with any other error. Trying again may work.
+   *
+   * A code from the widget's own pop-up gives a session of the widget's own.
+   * When the store holds the provider's token by the time it lands, say the
+   * host signed its user in while the exchange was out, that token stays, as
+   * for a refresh grant (see `refreshTokens`): the session is not confirmed
+   * and only its refresh token is kept. A code the host handed in
+   * (`hostCode`) is the host's own say, and replaces the provider's token.
    */
-  getAccessToken(): Promise<boolean> {
+  getAccessToken({ hostCode = false } = {}): Promise<boolean> {
     return fetch(this.accessTokenURL, {
       credentials: 'include',
       headers: this.oauthHeaders(),
@@ -110,9 +124,13 @@ export class EzpAuthorizationService {
       .then((response) => response.json())
       .then((data) => {
         if (data.access_token) {
-          this.persistTokens(data.access_token, data.refresh_token)
           // Remember which code produced this session: it is spent now.
           authStore.state.exchangedCode = authStore.state.code
+          if (!hostCode && usesProvidedToken()) {
+            this.keepRefreshToken(data.refresh_token)
+            return true
+          }
+          this.persistTokens(data.access_token, data.refresh_token)
           confirmSession()
           return true
         }
@@ -254,9 +272,7 @@ export class EzpAuthorizationService {
           // account: it must not replace the host's. The old refresh token is
           // spent, though, so keep the new one; the widget's own session is
           // the fallback when the provider has no token.
-          this.refreshToken = data.refresh_token
-          authStore.state.refreshToken = data.refresh_token
-          storage.setRefreshToken(data.refresh_token)
+          this.keepRefreshToken(data.refresh_token)
           return
         }
         this.persistTokens(data.access_token, data.refresh_token)

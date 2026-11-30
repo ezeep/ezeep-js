@@ -624,6 +624,20 @@ describe('EzpAuthorizationService renewAccessToken', () => {
     }
   })
 
+  it('lets a code the host handed in replace the provider’s token', async () => {
+    setTokenProvider(owner, () => Promise.resolve('HOST'))
+    await newService().renewAccessToken()
+    expect(usesProvidedToken()).toBe(true)
+
+    authStore.state.code = 'host-code'
+    fetchMock.mockReturnValue(tokenResponse({ access_token: 'CODE-AT', refresh_token: 'CODE-RT' }))
+    await expect(newService().getAccessToken({ hostCode: true })).resolves.toBe(true)
+
+    expect(authStore.state.accessToken).toBe('CODE-AT')
+    expect(authStore.state.refreshToken).toBe('CODE-RT')
+    expect(usesProvidedToken()).toBe(false)
+  })
+
   it('joins the load-time refresh when a provider set meanwhile answers null', async () => {
     authStore.state.refreshToken = 'own-RT'
     const pending = holdGrants()
