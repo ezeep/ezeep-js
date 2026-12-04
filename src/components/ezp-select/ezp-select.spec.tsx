@@ -66,6 +66,18 @@ describe('ezp-select', () => {
     expect(sel.selected.id).toBe(false)
   })
 
+  it('clearSelection() takes back a choice the owner did not accept', async () => {
+    const { page, sel } = await setup()
+    // Picked by the user: `preSelected` never changed, so no watcher will run.
+    sel.select(2)
+    expect(sel.selected.title).toBe('Letter')
+
+    await (page.root as any).clearSelection()
+
+    expect(sel.selected.title).toBe('')
+    expect(sel.selected.id).toBe(false)
+  })
+
   it('exposes combobox / listbox / option roles', async () => {
     const { page } = await setup()
     const markup = page.root!.shadowRoot!.innerHTML
