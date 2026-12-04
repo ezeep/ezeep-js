@@ -352,9 +352,10 @@ export class EzpPrinterSelection {
     // Set up timeout for hub printers to prevent infinite loading
     let hubTimeout: NodeJS.Timeout | undefined
     // Once the timeout has told the user the print failed, this attempt is
-    // over for the UI. Its upload and polling may still be running, but what
-    // they find later must not replace the card on screen — or the state of a
-    // retry the user has started since.
+    // over. It stops at its next step: a file not yet submitted is not sent to
+    // the printer, so that a retry does not print it twice, and a job already
+    // submitted is no longer polled. Whatever is still in flight must not
+    // replace the card on screen — or the state of a retry started since.
     let abandoned = false
     if (this.selectedPrinter.is_queue) {
       hubTimeout = setTimeout(() => {
@@ -362,7 +363,9 @@ export class EzpPrinterSelection {
         this.hubDriverError = true
         this.printProcessing = false
         // The attempt ends here for the user, so what follows a print happens
-        // here too: the job may still come out with these settings.
+        // here too: a job already submitted may still come out with these
+        // settings. The form is covered while printing, so they are the ones
+        // the attempt started with.
         this.rememberSelection()
         this.printStopped = false
       }, HUB_TIMEOUT_MS)
@@ -672,6 +675,7 @@ export class EzpPrinterSelection {
         isQueue: this.selectedPrinter.is_queue,
         properties: printProperties,
         pollIntervalMs: POLL_INTERVAL_MS,
+        shouldContinue: () => !abandoned(),
       },
       file,
       {

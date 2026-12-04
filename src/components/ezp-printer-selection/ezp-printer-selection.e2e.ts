@@ -806,11 +806,39 @@ describe('ezp-printer-selection (e2e)', () => {
       await waitForInstance(page, 'ezp-status', 'hub-driver-error')
       expect(await textOf(page, `${STATUS} >>> #description`)).toBe('Print failed')
 
-      // The job is still being polled in the background. When that gives up,
-      // ten minutes on, the card the user is reading must not change.
-      await waitForCall(page, 'Status', 300)
+      // The job is no longer asked about, and the card the user is reading
+      // stays as it is.
       await pause(200)
+      const asked = (await getCalls(page, 'Status')).length
+      await pause(400)
+      expect((await getCalls(page, 'Status')).length).toBe(asked)
+      expect(asked).toBeLessThan(300)
       expect(await currentStatus(page)).toBe('hub-driver-error')
+    })
+
+    it('does not send a file to the printer that was still uploading at the timeout', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[2]],
+        statusResponses: PRINTED,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+      // Every answer takes longer than the thirty (sped-up) seconds.
+      await updateBackend(page, { delay: 150 })
+
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+      await updateBackend(page, { delay: 0 })
+      await pause(600)
+      // The upload came through after the user was told it failed: no job.
+      expect((await getCalls(page, 'Print')).length).toBe(0)
+
+      // So trying again prints the file once, not twice.
+      await clickStatusAction(page, 'primary')
+      await waitForInstance(page, 'ezp-status', 'print-success')
+      await pause(300)
+      expect((await getCalls(page, 'Print')).length).toBe(1)
     })
 
     it('a retry after the queue timeout is not disturbed by the first attempt', async () => {

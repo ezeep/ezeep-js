@@ -208,10 +208,9 @@ function installMockBackend(
   if (options.clock > 1) {
     const LONG = 2000
     const scaled = (ms?: number) => (ms !== undefined && ms >= LONG ? ms / options.clock : ms)
-    const realTimeout = window.setTimeout.bind(window)
     const realInterval = window.setInterval.bind(window)
     ;(window as any).setTimeout = (handler: TimerHandler, ms?: number, ...args: unknown[]) =>
-      realTimeout(handler, scaled(ms), ...args)
+      realSetTimeout(handler, scaled(ms), ...args)
     ;(window as any).setInterval = (handler: TimerHandler, ms?: number, ...args: unknown[]) =>
       realInterval(handler, scaled(ms), ...args)
   }
