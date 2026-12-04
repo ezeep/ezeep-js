@@ -693,6 +693,13 @@ export function createFiles(...names: string[]): string[] {
   })
 }
 
+/** Create one scratch file of exactly `bytes` bytes, to exercise large uploads. */
+export function createFileOfSize(name: string, bytes: number): string {
+  const [file] = createFiles(name)
+  fs.writeFileSync(file, Buffer.alloc(bytes, 'e'))
+  return file
+}
+
 /** Remove the files made by `createFiles` (call from `afterAll`). */
 export function removeFiles(): void {
   if (scratchDir) fs.rmSync(scratchDir, { recursive: true, force: true })

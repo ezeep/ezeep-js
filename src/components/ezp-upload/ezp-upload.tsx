@@ -1,4 +1,4 @@
-import { Component, Host, Listen, Event, EventEmitter, State, h } from '@stencil/core'
+import { Component, Element, Host, Listen, Event, EventEmitter, State, h } from '@stencil/core'
 import { firstVisibleChild, subscribeToLanguageChange } from '../../utils/utils'
 import i18next from 'i18next'
 
@@ -11,6 +11,8 @@ const SUPPORTED_FORMATS = ['PDF', 'DOCX', 'PNG', 'JPG', 'XLSX']
   shadow: true,
 })
 export class EzpUpload {
+  @Element() host: HTMLEzpUploadElement
+
   private input?: HTMLInputElement
   private form?: HTMLFormElement
   private unsubscribeLanguage?: () => void
@@ -109,8 +111,15 @@ export class EzpUpload {
     this.dragging = false
   }
 
+  /**
+   * Reset the card when the flow it belongs to is cancelled. The signal travels
+   * through the document, where every `ezp-printing` on the page hears it, so
+   * one that names another component as its source is not for this card. A
+   * signal with no source — sent by a host page, say — still resets them all.
+   */
   @Listen('printCancel', { target: 'document' })
-  listenPrintCancel() {
+  listenPrintCancel(event?: Event) {
+    if (!this.isFromOwnComponent(event)) return
     this.form?.reset()
     this.selectedFiles = []
     this.firstVisibleFile = 0
@@ -122,6 +131,16 @@ export class EzpUpload {
    * Private methods
    *
    */
+
+  private isFromOwnComponent(event?: Event): boolean {
+    const owner = (this.host?.getRootNode?.() as ShadowRoot | undefined)?.host
+    if (!event || !owner) return true
+    const named = (event as CustomEvent).detail?.source as Element | undefined
+    const source =
+      named ??
+      (event.composedPath?.() ?? []).find((node) => (node as Element).tagName === 'EZP-PRINTING')
+    return !source || source === owner
+  }
 
   // Stable per-File keys, so removing a row doesn't make Stencil reuse the
   // following rows' DOM. Keyed by identity: the same file picked twice still
@@ -185,7 +204,9 @@ export class EzpUpload {
   /** Extract a short, upper-cased file-type label from the file name. */
   private fileType(name: string): string {
     const extension = name.split('.').pop()
-    return extension && extension !== name ? extension.toUpperCase() : i18next.t('upload.file_type_fallback')
+    return extension && extension !== name
+      ? extension.toUpperCase()
+      : i18next.t('upload.file_type_fallback')
   }
 
   /** Human-readable file size (matches the mockup's "14.6 KB" style). */

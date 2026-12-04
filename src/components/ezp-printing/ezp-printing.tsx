@@ -1,5 +1,6 @@
 import {
   Component,
+  Element,
   Host,
   State,
   Listen,
@@ -31,6 +32,8 @@ import { TOKEN_REFRESH_INTERVAL_S } from '../../shared/constants'
   shadow: true,
 })
 export class EzpPrinting {
+  @Element() host: HTMLEzpPrintingElement
+
   auth: EzpAuthorizationService
 
   // Handles retained so they can be torn down in disconnectedCallback.
@@ -141,7 +144,9 @@ export class EzpPrinting {
     // Emit printCancel to reset the upload component
     const printCancelEvent = new CustomEvent('printCancel', {
       bubbles: true,
-      detail: {},
+      // Says whose upload card to reset: other components on the page hear
+      // this too.
+      detail: { source: this.host },
     })
     document.dispatchEvent(printCancelEvent)
     this.printFinished.emit()
@@ -184,7 +189,9 @@ export class EzpPrinting {
     // Emit printCancel to reset the upload component
     const printCancelEvent = new CustomEvent('printCancel', {
       bubbles: true,
-      detail: {},
+      // Says whose upload card to reset: other components on the page hear
+      // this too.
+      detail: { source: this.host },
     })
     document.dispatchEvent(printCancelEvent)
     // Cancelling sign-in with files pending discards them, so the flow is over
