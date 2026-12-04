@@ -349,8 +349,14 @@ export class EzpPrinterSelection {
 
     // Set up timeout for hub printers to prevent infinite loading
     let hubTimeout: NodeJS.Timeout | undefined
+    // Once the timeout has told the user the print failed, this attempt is
+    // over for the UI. Its upload and polling may still be running, but what
+    // they find later must not replace the card on screen — or the state of a
+    // retry the user has started since.
+    let abandoned = false
     if (this.selectedPrinter.is_queue) {
       hubTimeout = setTimeout(() => {
+        abandoned = true
         this.hubDriverError = true
         this.printProcessing = false
       }, HUB_TIMEOUT_MS)
@@ -461,7 +467,8 @@ export class EzpPrinterSelection {
           failByPrinterType()
         })
     } else if (this.files && this.files.length > 1) {
-      await this.processMultipleFiles(this.files, cleanPrintProperties)
+      await this.processMultipleFiles(this.files, cleanPrintProperties, () => abandoned)
+      if (abandoned) return
       if (hubTimeout) clearTimeout(hubTimeout)
     } else if (this.files && this.files.length === 1) {
       // --- Begin: Consistent single file handling ---
@@ -471,11 +478,13 @@ export class EzpPrinterSelection {
       this.successfulFiles = []
       try {
         await this.processSingleFile(this.files[0], cleanPrintProperties)
+        if (abandoned) return
         this.successfulFiles.push(this.files[0].name)
         this.printSuccess = true
         this.partialSuccess = false
         this.printProcessing = false
       } catch (error) {
+        if (abandoned) return
         this.partialSuccess = false
         this.printProcessing = false
         if (this.isTimeoutError(error)) {
@@ -732,13 +741,19 @@ export class EzpPrinterSelection {
     this.setPaperid()
   }
 
-  private async processMultipleFiles(files: File[], printProperties: PrinterProperties) {
+  private async processMultipleFiles(
+    files: File[],
+    printProperties: PrinterProperties,
+    abandoned: () => boolean = () => false,
+  ) {
     this.totalFiles = files.length
     this.currentFileIndex = 0
     this.failedFiles = []
     this.successfulFiles = []
 
     for (let i = 0; i < files.length; i++) {
+      // The user has been told the print failed: send nothing further.
+      if (abandoned()) return
       this.currentFileIndex = i
       const file = files[i]
       try {
@@ -749,6 +764,7 @@ export class EzpPrinterSelection {
         // Continue with the next file
       }
     }
+    if (abandoned()) return
 
     // Set UI state
     if (this.failedFiles.length === 0) {
