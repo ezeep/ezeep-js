@@ -79,6 +79,7 @@ export class EzpPrinterSelection {
     },
   ]
   private printButton?: HTMLButtonElement
+  private printerSelect?: HTMLEzpSelectElement
   /** Closing an error card removes the button that had focus; the form under
    *  it is usable again only after the next render. */
   private focusPrintAfterRender = false
@@ -900,6 +901,9 @@ export class EzpPrinterSelection {
       }
     } catch {
       this.selectedPrinter = { id: '', location: '', name: '', is_queue: false }
+      // The dropdown already shows the printer that was just picked, and when
+      // the request fails at once it never sees the selection change.
+      await this.printerSelect?.clearSelection()
     } finally {
       this.loadingPrinterConfig = false
     }
@@ -1148,6 +1152,7 @@ export class EzpPrinterSelection {
             <div id="printer-card">
               <ezp-select
                 id="printer"
+                ref={(select) => (this.printerSelect = select)}
                 label={i18next.t('printer_selection.printer')}
                 icon="printer"
                 placeholder={

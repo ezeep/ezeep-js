@@ -88,6 +88,13 @@ describe('ezp-printing journeys (e2e)', () => {
       expect(await selectValue(page, SELECT.duplex)).toBe(de.printer_selection.duplex_none)
       expect(await textOf(page, `${OPTIONS} >>> #cancel >>> #label`)).toBe(de.button_actions.cancel)
       expect(await englishLeaks(page)).toEqual([])
+      // The copies buttons have no text on them; their names are built from
+      // the field's label, which the leak check above cannot match.
+      expect(
+        await page.$$eval(`${OPTIONS} >>> ezp-stepper >>> button`, (buttons) =>
+          buttons.map((button) => button.getAttribute('aria-label')),
+        ),
+      ).toEqual(['Kopien verringern', 'Kopien erhöhen'])
 
       // A choice made in German is still the right setting on the wire.
       await pickOption(page, SELECT.duplex, de.printer_selection.duplex_long)

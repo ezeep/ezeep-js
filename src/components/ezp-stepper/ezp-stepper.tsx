@@ -1,4 +1,5 @@
 import { Component, Host, Prop, State, Event, EventEmitter, Watch, h } from '@stencil/core'
+import i18next from 'i18next'
 import { IconNameTypes } from '../../shared/types'
 
 @Component({
@@ -198,6 +199,22 @@ export class EzpStepper {
    *
    */
 
+  /**
+   * What the − and + buttons are called, in the language of the page. Used on
+   * its own, without the translations loaded, the stepper speaks English.
+   */
+  private buttonLabel(action: 'decrease' | 'increase'): string {
+    const english = `${action === 'decrease' ? 'Decrease' : 'Increase'} ${this.label}`
+    if (!i18next.isInitialized) return english
+
+    return i18next.t(`stepper.${action}`, {
+      label: this.label,
+      defaultValue: english,
+      // The label goes into an attribute as text; escaping it would be read out.
+      interpolation: { escapeValue: false },
+    })
+  }
+
   render() {
     return (
       <Host class={`${this.focused ? 'focused' : ''} ${this.icon ? 'has-icon' : ''}`}>
@@ -208,7 +225,7 @@ export class EzpStepper {
           <button
             class="button"
             type="button"
-            aria-label={`Decrease ${this.label}`}
+            aria-label={this.buttonLabel('decrease')}
             disabled={!this.canDecrease}
             onClick={this.handleDecrease}
           >
@@ -230,7 +247,7 @@ export class EzpStepper {
           <button
             class="button"
             type="button"
-            aria-label={`Increase ${this.label}`}
+            aria-label={this.buttonLabel('increase')}
             disabled={!this.canIncrease}
             onClick={this.handleIncrease}
           >

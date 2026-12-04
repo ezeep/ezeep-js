@@ -76,6 +76,10 @@
         "remove_files": "Dateien entfernen",
         "continue": "Weiter zu Druckoptionen"
     },
+    "stepper": {
+        "decrease": "{{label}} verringern",
+        "increase": "{{label}} erhöhen"
+    },
     "user_menu": {
         "theme": "Farbschema",
         "appearance": "Darstellung",

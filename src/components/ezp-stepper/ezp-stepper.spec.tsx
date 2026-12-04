@@ -1,4 +1,6 @@
 import { newSpecPage } from '@stencil/core/testing'
+import i18next from 'i18next'
+import { initi18n } from '../../utils/utils'
 import { EzpStepper } from './ezp-stepper'
 
 async function setup(attrs = 'min="1" max="5"') {
@@ -151,6 +153,30 @@ describe('ezp-stepper keyboard + focus', () => {
     expect(markup).toContain('aria-label="Decrease Label"')
     expect(markup).toContain('aria-label="Increase Label"')
     expect(markup).toContain('aria-label="Label"')
+  })
+
+  it('names the +/- controls in the language of the page', async () => {
+    initi18n('de')
+    try {
+      const { page } = await setup('label="Kopien"')
+      const markup = page.root!.shadowRoot!.innerHTML
+      expect(markup).toContain('aria-label="Kopien verringern"')
+      expect(markup).toContain('aria-label="Kopien erhöhen"')
+
+      await i18next.changeLanguage('en')
+      const english = (await setup('label="Copies"')).page.root!.shadowRoot!.innerHTML
+      expect(english).toContain('aria-label="Decrease Copies"')
+      expect(english).toContain('aria-label="Increase Copies"')
+    } finally {
+      await i18next.changeLanguage('en') // restore shared i18next state for other tests
+    }
+  })
+
+  it('does not escape the label it is given', async () => {
+    initi18n('en')
+    const { page } = await setup('label="Width &amp; length"')
+    const buttons = page.root!.shadowRoot!.querySelectorAll('button')
+    expect(buttons[0].getAttribute('aria-label')).toBe('Decrease Width & length')
   })
 
   it('tracks focus state', async () => {

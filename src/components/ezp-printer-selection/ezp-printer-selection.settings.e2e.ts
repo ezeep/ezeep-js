@@ -297,6 +297,8 @@ describe('ezp-printer-selection settings (e2e)', () => {
         {},
         await waitFor(page, OPTIONS),
       )
+      // The dropdown does not go on showing a printer that was not taken.
+      expect(await selectValue(page, SELECT.printer)).toBe('Select a printer')
       // No half-configured printer goes out: nothing was sent.
       expect((await getCalls(page, 'Print')).length).toBe(0)
 
