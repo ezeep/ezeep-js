@@ -80,6 +80,7 @@ export class EzpPrinterSelection {
   ]
   private printButton?: HTMLButtonElement
   private printerSelect?: HTMLEzpSelectElement
+  private printerConfigRequest = 0
   /** Closing an error card removes the button that had focus; the form under
    *  it is usable again only after the next render. */
   private focusPrintAfterRender = false
@@ -360,6 +361,10 @@ export class EzpPrinterSelection {
         abandoned = true
         this.hubDriverError = true
         this.printProcessing = false
+        // The attempt ends here for the user, so what follows a print happens
+        // here too: the job may still come out with these settings.
+        this.rememberSelection()
+        this.printStopped = false
       }, HUB_TIMEOUT_MS)
     }
 
@@ -478,7 +483,7 @@ export class EzpPrinterSelection {
       this.failedFiles = []
       this.successfulFiles = []
       try {
-        await this.processSingleFile(this.files[0], cleanPrintProperties)
+        await this.processSingleFile(this.files[0], cleanPrintProperties, () => abandoned)
         if (abandoned) return
         this.successfulFiles.push(this.files[0].name)
         this.printSuccess = true
@@ -646,7 +651,19 @@ export class EzpPrinterSelection {
   }
 
   /** Upload + print a single file, reflecting progress into component state. */
-  private async processSingleFile(file: File, printProperties: PrinterProperties) {
+  private async processSingleFile(
+    file: File,
+    printProperties: PrinterProperties,
+    abandoned: () => boolean = () => false,
+  ) {
+    // An attempt the user has been told failed keeps running, but the card
+    // and the job being watched may by now belong to a retry.
+    const unlessAbandoned =
+      <T,>(report: (value: T) => void) =>
+      (value: T) => {
+        if (!abandoned()) report(value)
+      }
+
     await uploadAndPrintFile(
       {
         service: this.printService,
@@ -658,9 +675,9 @@ export class EzpPrinterSelection {
       },
       file,
       {
-        onPreparing: (value) => (this.preparingUpload = value),
-        onUploading: (value) => (this.uploading = value),
-        onJobId: (jobId) => (printStore.state.jobID = jobId),
+        onPreparing: unlessAbandoned((value: boolean) => (this.preparingUpload = value)),
+        onUploading: unlessAbandoned((value: boolean) => (this.uploading = value)),
+        onJobId: unlessAbandoned((jobId: string) => (printStore.state.jobID = jobId)),
       },
     )
   }
@@ -758,9 +775,12 @@ export class EzpPrinterSelection {
       this.currentFileIndex = i
       const file = files[i]
       try {
-        await this.processSingleFile(file, printProperties)
+        await this.processSingleFile(file, printProperties, abandoned)
+        // The lists may by now be those of a retry.
+        if (abandoned()) return
         this.successfulFiles.push(file.name)
       } catch {
+        if (abandoned()) return
         this.failedFiles.push(file.name)
         // Continue with the next file
       }
@@ -879,33 +899,36 @@ export class EzpPrinterSelection {
    */
   private async loadSelectedPrinterConfig() {
     this.loadingPrinterConfig = true
+    const printerId = this.selectedPrinter.id
+    // Another printer picked while this one was loading: its own request
+    // decides what happens next, and this answer is for nobody.
+    const request = ++this.printerConfigRequest
+    const superseded = () => request !== this.printerConfigRequest
     try {
       const data = await this.printService.getPrinterProperties(
         authStore.state.accessToken,
-        this.selectedPrinter.id,
+        printerId,
       )
+      if (superseded()) return
       // An empty list or an error body leaves nothing to configure from.
       const config = data?.[0]
       if (!config) throw new Error('No properties returned for the selected printer')
 
       this.selectedPrinterConfig = config
-      applySavedProperties(
-        config,
-        storage.getPrinterSettings(this.selectedPrinter.id),
-        this.selectedProperties,
-      )
+      applySavedProperties(config, storage.getPrinterSettings(printerId), this.selectedProperties)
       this.setPaperid()
 
       if (this.selectedProperties.paper === '') {
         this.setDefaultPaperFormat()
       }
     } catch {
+      if (superseded()) return
       this.selectedPrinter = { id: '', location: '', name: '', is_queue: false }
       // The dropdown already shows the printer that was just picked, and when
       // the request fails at once it never sees the selection change.
       await this.printerSelect?.clearSelection()
     } finally {
-      this.loadingPrinterConfig = false
+      if (!superseded()) this.loadingPrinterConfig = false
     }
   }
 

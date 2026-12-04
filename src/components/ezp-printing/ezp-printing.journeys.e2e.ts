@@ -298,6 +298,20 @@ describe('ezp-printing journeys (e2e)', () => {
       expect(await names(page, SECOND)).toEqual([])
     })
 
+    it('a reset from the host page that fills in a source of its own clears them all too', async () => {
+      const page = await openTwo()
+      await choose(page, FIRST, 'first.pdf')
+      await choose(page, SECOND, 'second.pdf')
+
+      await page.evaluate(() => {
+        document.dispatchEvent(new CustomEvent('printCancel', { detail: { source: 'toolbar' } }))
+      })
+      await page.waitForChanges()
+
+      expect(await names(page, FIRST)).toEqual([])
+      expect(await names(page, SECOND)).toEqual([])
+    })
+
     it('cancelling sign-in in one leaves the other’s files alone', async () => {
       const page = await openTwo({ signedIn: false })
       await choose(page, FIRST, 'first.pdf')

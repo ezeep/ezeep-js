@@ -115,7 +115,8 @@ export class EzpUpload {
    * Reset the card when the flow it belongs to is cancelled. The signal travels
    * through the document, where every `ezp-printing` on the page hears it, so
    * one that names another component as its source is not for this card. A
-   * signal with no source — sent by a host page, say — still resets them all.
+   * signal that names no component — sent by a host page, say — still resets
+   * them all.
    */
   @Listen('printCancel', { target: 'document' })
   listenPrintCancel(event?: Event) {
@@ -135,10 +136,11 @@ export class EzpUpload {
   private isFromOwnComponent(event?: Event): boolean {
     const owner = (this.host?.getRootNode?.() as ShadowRoot | undefined)?.host
     if (!event || !owner) return true
-    const named = (event as CustomEvent).detail?.source as Element | undefined
-    const source =
-      named ??
-      (event.composedPath?.() ?? []).find((node) => (node as Element).tagName === 'EZP-PRINTING')
+    const isPrinting = (node: unknown) => (node as Element | null)?.tagName === 'EZP-PRINTING'
+    // Only a component counts as a source: a host page may put anything it
+    // likes into `detail`, and its signal is still meant for every card.
+    const named = (event as CustomEvent).detail?.source
+    const source = isPrinting(named) ? named : (event.composedPath?.() ?? []).find(isPrinting)
     return !source || source === owner
   }
 

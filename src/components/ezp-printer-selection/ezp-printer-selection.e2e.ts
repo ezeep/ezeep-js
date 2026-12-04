@@ -839,6 +839,48 @@ describe('ezp-printer-selection (e2e)', () => {
       expect(finished).toHaveReceivedEventTimes(1)
     })
 
+    it('a retry with several files does not count the first attempt’s file as its own', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[2]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page, 'a.pdf', 'b.pdf')
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+
+      // The first attempt is still waiting on its first file when the queue
+      // recovers and the user tries again.
+      await updateBackend(page, { statusResponses: PRINTED })
+      await clickStatusAction(page, 'primary')
+      await waitForInstance(page, 'ezp-status', 'print-success')
+      await pause(300)
+
+      expect(await textOf(page, `${STATUS} >>> #description`)).toBe(
+        'Ready to be released. (2 files)',
+      )
+      // And the abandoned attempt sent nothing more: one job per file, twice
+      // over at most would be four; it stopped after its first.
+      expect((await getCalls(page, 'Print')).length).toBe(3)
+    })
+
+    it('remembers the printer of a queue job that ran into the timeout', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+      await pickOption(page, SELECT.printer, PRINTERS[2].name)
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+
+      // The job may still come out, so this was a print like any other.
+      const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }))
+      expect(stored).toContain(PRINTERS[2].id)
+    })
+
     it('renews the token every thirty minutes, until the component leaves the page', async () => {
       // 30 minutes pass in 180 ms.
       const page = await openPrinting({ signedIn: true, clock: 10000 })

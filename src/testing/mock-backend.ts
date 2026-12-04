@@ -201,6 +201,10 @@ function installMockBackend(
     get: () => window.sessionStorage,
   })
 
+  // The mock's own response delay keeps real time, however fast the page's
+  // clock is set to run below.
+  const realSetTimeout = window.setTimeout.bind(window)
+
   if (options.clock > 1) {
     const LONG = 2000
     const scaled = (ms?: number) => (ms !== undefined && ms >= LONG ? ms / options.clock : ms)
@@ -416,7 +420,7 @@ function installMockBackend(
             clearTimeout(timer)
             reject(aborted())
           }
-          const timer = setTimeout(() => {
+          const timer = realSetTimeout(() => {
             signal?.removeEventListener('abort', onAbort)
             resolve()
           }, mock.options.delay)

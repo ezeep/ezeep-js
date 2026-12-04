@@ -309,6 +309,27 @@ describe('ezp-printer-selection settings (e2e)', () => {
       expect(await printedProperties(page)).toMatchObject({ paper: 'A4' })
     })
 
+    it('ignores a slow answer for a printer the user has already moved on from', async () => {
+      const page = await openPrinting({ signedIn: true })
+      await goToPrintOptions(page, 'report.pdf')
+
+      // The laser's capabilities are on their way for a second and a half…
+      await updateBackend(page, { delay: 1500 })
+      await pickOption(page, SELECT.printer, 'Office Laser')
+      // …and the user picks the inkjet meanwhile, which answers at once.
+      await updateBackend(page, { delay: 0 })
+      await pickOption(page, SELECT.printer, 'Lobby Inkjet')
+      await pause(1800)
+      await page.waitForChanges()
+
+      expect(await selectValue(page, SELECT.printer)).toBe('Lobby Inkjet')
+      const properties = await printedProperties(page)
+      const [print] = (await getCalls(page, 'Print')).map(jsonBody)
+      expect(print.printerid).toBe('printer-2')
+      // Nothing of the laser's: the inkjet has no trays.
+      expect(properties).not.toHaveProperty('trayname')
+    })
+
     it('rejects the whole selection when one of several files is not printable', async () => {
       const page = await openPrinting({ signedIn: true, printers: [PRINTERS[0]] })
       await goToPrintOptions(page, 'report.pdf', 'archive.zip').catch(() => undefined)
