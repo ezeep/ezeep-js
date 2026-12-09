@@ -2,6 +2,7 @@ import { newE2EPage, E2EPage } from '@stencil/core/testing'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { TOKEN_REFRESH_INTERVAL_S } from '../shared/constants'
 
 /**
  * Shared harness for the e2e tests (`*.e2e.ts`).
@@ -86,6 +87,22 @@ export interface MockBackendOptions {
   popup?: 'iframe' | 'blocked'
   /** Milliseconds every faked response is held back, to observe busy states. */
   delay?: number
+  /**
+   * Access tokens the backend accepts although it did not issue them, as one
+   * from the host page's own sign-in (see `tokenProvider` of `openPrinting`).
+   */
+  hostTokens?: string[]
+  /**
+   * Another account's `printers` and `user`, by the access token a request is
+   * made with, as when the host page switches its user's account. Requests
+   * with any other token get the ones above.
+   */
+  accounts?: Record<string, MockAccount>
+}
+
+export interface MockAccount {
+  printers?: MockPrinter[]
+  user?: { display_name: string; preferred_language?: string | null }
 }
 
 export const PRINTERS: MockPrinter[] = [
@@ -155,6 +172,8 @@ const DEFAULTS: Required<MockBackendOptions> = {
   storage: {},
   popup: 'iframe',
   delay: 0,
+  hostTokens: [],
+  accounts: {},
 }
 
 /**
@@ -179,6 +198,7 @@ function installMockBackend(
     popup: null as Window | null,
     popupUrl: null as string | null,
     popupOpens: 0,
+    popupCloses: 0,
   }
   ;(window as any).__ezpMock = mock
 
@@ -193,6 +213,7 @@ function installMockBackend(
   })
 
   if (options.signedIn) mock.refreshTokens.push(hosts.seededRefresh)
+  mock.accessTokens.push(...options.hostTokens)
 
   // This script runs again on a reload, but a real backend would still know
   // the refresh tokens it handed out: carry them over (tab-scoped, like above).
@@ -225,6 +246,10 @@ function installMockBackend(
       frame.style.display = 'none'
       document.body.appendChild(frame)
       mock.popup = frame.contentWindow
+      // A frame's window can't be closed from here; count the attempts.
+      ;(mock.popup as any).close = () => {
+        mock.popupCloses++
+      }
     }
     return mock.popup
   }
@@ -295,13 +320,14 @@ function installMockBackend(
     }
 
     const current = mock.options
+    const account = current.accounts[bearer] ?? {}
     switch (name) {
       case 'UserInfo':
-        return json(current.user)
+        return json(account.user ?? current.user)
       case 'GetConfiguration':
         return json({ System: { FILEEXT: current.fileExtensions } })
       case 'GetPrinter':
-        return json(current.printers)
+        return json(account.printers ?? current.printers)
       case 'GetPrinterProperties': {
         const id = url.searchParams.get('id')
         const all = current.printerProperties
@@ -413,6 +439,90 @@ function installMockBackend(
   }
 }
 
+/**
+ * A host page's `tokenProvider`, run in the page and steered from the test:
+ * what it answers can be changed, and answers can be held back.
+ */
+export interface HostTokenProvider {
+  /** What it resolves to: a token, or `null` (nobody signed in); `'reject'` rejects. */
+  answer: string | null | 'reject'
+  /** Hold every answer back until `releaseProvider` (set it once the page is open). */
+  hold?: boolean
+  /**
+   * Like a caching provider that bypasses its cache when told its token was
+   * rejected: asked with `rejected` equal to `answer`, it answers this from
+   * then on. Without it, the provider takes no notice of `rejected`.
+   */
+  afterRejection?: string | null
+}
+
+/** Runs inside the browser, before any page script (see `installMockBackend`). */
+function installHostProvider(initial: HostTokenProvider) {
+  if (window.top !== window) return
+  const host: any = Object.assign({}, initial, {
+    calls: 0,
+    requests: [] as unknown[],
+    released: [] as Array<() => void>,
+  })
+  const answer = () =>
+    host.answer === 'reject'
+      ? Promise.reject(new Error('signed out'))
+      : Promise.resolve(host.answer)
+  // Each call is answered with what `answer` is once it is let go.
+  host.provider = (request?: { rejected?: string }) => {
+    host.calls++
+    // What the widget passed, as it was at the time of the call.
+    host.requests.push(request === undefined ? undefined : JSON.parse(JSON.stringify(request)))
+    if (
+      request?.rejected !== undefined &&
+      request.rejected === host.answer &&
+      host.afterRejection !== undefined
+    ) {
+      host.answer = host.afterRejection
+    }
+    if (!host.hold) return answer()
+    return new Promise<void>((resolve) => host.released.push(resolve)).then(answer)
+  }
+  ;(window as any).__ezpHost = host
+}
+
+/** Change what the host's provider answers, or whether it holds answers back. */
+export async function setProvider(page: E2EPage, patch: Partial<HostTokenProvider>): Promise<void> {
+  await page.evaluate((changes) => {
+    Object.assign((window as any).__ezpHost, changes)
+  }, patch as any)
+}
+
+/** Let the provider's held-back answers go. */
+export async function releaseProvider(page: E2EPage): Promise<void> {
+  await page.evaluate(() => {
+    const host = (window as any).__ezpHost
+    host.released.splice(0).forEach((resolve: () => void) => resolve())
+  })
+  await page.waitForChanges()
+}
+
+/** How often the widget has asked the host's provider for a token. */
+export async function providerCalls(page: E2EPage): Promise<number> {
+  return page.evaluate(() => (window as any).__ezpHost.calls as number)
+}
+
+/** What the widget passed the provider, call by call (`undefined` for no argument). */
+export async function providerRequests(page: E2EPage): Promise<unknown[]> {
+  return page
+    .evaluate(() =>
+      ((window as any).__ezpHost.requests as unknown[]).map((request) =>
+        request === undefined ? 'none' : request,
+      ),
+    )
+    .then((requests) => requests.map((request) => (request === 'none' ? undefined : request)))
+}
+
+/** Wait until the widget has asked the provider at least `count` times. */
+export async function waitForProviderCall(page: E2EPage, count = 1): Promise<void> {
+  await page.waitForFunction((n: number) => (window as any).__ezpHost.calls >= n, {}, count)
+}
+
 type AttributeValue = string | boolean | undefined
 
 export interface OpenPrintingOptions extends MockBackendOptions {
@@ -424,6 +534,12 @@ export interface OpenPrintingOptions extends MockBackendOptions {
   search?: string
   /** Makes the page look like it was opened as a popup by another window. */
   opener?: boolean
+  /**
+   * Gives `<ezp-printing>` a `tokenProvider`, set from script the way a host
+   * page would, before the component loads. Its tokens are not known to the
+   * backend unless listed in `hostTokens`.
+   */
+  tokenProvider?: HostTokenProvider
 }
 
 function renderAttributes(attrs: Record<string, AttributeValue>): string {
@@ -438,7 +554,7 @@ function renderAttributes(attrs: Record<string, AttributeValue>): string {
  * for its start-up auth check to settle so a test begins from a known state.
  */
 export async function openPrinting(options: OpenPrintingOptions = {}): Promise<E2EPage> {
-  const { attrs = {}, slot = '', search, opener, ...backend } = options
+  const { attrs = {}, slot = '', search, opener, tokenProvider, ...backend } = options
   const page = await newE2EPage()
 
   await page.evaluateOnNewDocument(
@@ -474,6 +590,9 @@ export async function openPrinting(options: OpenPrintingOptions = {}): Promise<E
     )
   }
 
+  if (tokenProvider) await page.evaluateOnNewDocument(installHostProvider, tokenProvider as any)
+  await page.evaluateOnNewDocument(installRenewalTimers, TOKEN_REFRESH_INTERVAL_S * 1000)
+
   const attributes = renderAttributes({
     clientid: CLIENT_ID,
     redirecturi: REDIRECT_URI,
@@ -483,7 +602,12 @@ export async function openPrinting(options: OpenPrintingOptions = {}): Promise<E
     trigger: 'file',
     ...attrs,
   })
-  await page.setContent(`<ezp-printing ${attributes}>${slot}</ezp-printing>`)
+  // A classic script runs as soon as it is parsed: before the (module) loader
+  // has defined the element, like a host that sets the property right away.
+  const providerScript = tokenProvider
+    ? `<script>document.querySelector('ezp-printing').tokenProvider = window.__ezpHost.provider</script>`
+    : ''
+  await page.setContent(`<ezp-printing ${attributes}>${slot}</ezp-printing>${providerScript}`)
 
   // `checkAuth` runs un-awaited from componentWillLoad; let it finish.
   await waitForCall(page, 'GetConfiguration')
@@ -533,12 +657,126 @@ export async function expireAccessToken(
   }, session === 'ended')
 }
 
-/** What the page did with `window.open`: how often, and the last URL it asked for. */
-export async function getPopup(page: E2EPage): Promise<{ opens: number; url: string | null }> {
+/**
+ * What the page did with `window.open`: how often, the last URL it asked for,
+ * and how often it closed the pop-up again.
+ */
+export async function getPopup(
+  page: E2EPage,
+): Promise<{ opens: number; url: string | null; closes: number }> {
   return page.evaluate(() => {
     const mock = (window as any).__ezpMock
-    return { opens: mock.popupOpens as number, url: mock.popupUrl as string | null }
+    return {
+      opens: mock.popupOpens as number,
+      url: mock.popupUrl as string | null,
+      closes: mock.popupCloses as number,
+    }
   })
+}
+
+/**
+ * Runs inside the browser, before any page script (see `openPrinting`). Notes
+ * every `setInterval` with the period of the widget's token renewal, and
+ * whether it was cleared, so a test can run "the 30-minute renewal" at once
+ * (`fireTokenRenewal`) and count the renewals still running.
+ */
+function installRenewalTimers(periodMs: number) {
+  if (window.top !== window) return
+  const realSet = window.setInterval.bind(window)
+  const realClear = window.clearInterval.bind(window)
+  const timers = new Map<unknown, { run: () => void; live: boolean }>()
+  ;(window as any).__ezpRenewals = timers
+  ;(window as any).setInterval = (callback: any, ms?: number, ...args: any[]) => {
+    const id = realSet(callback, ms, ...args)
+    if (ms === periodMs) timers.set(id, { run: () => callback(...args), live: true })
+    return id
+  }
+  ;(window as any).clearInterval = (id: any) => {
+    const timer = timers.get(id)
+    if (timer) timer.live = false
+    return realClear(id)
+  }
+}
+
+/** How many 30-minute token renewals are running on the page. */
+export async function liveTokenRenewals(page: E2EPage): Promise<number> {
+  return page.evaluate(() => {
+    const timers = (window as any).__ezpRenewals as Map<unknown, { live: boolean }>
+    return Array.from(timers.values()).filter((timer) => timer.live).length
+  })
+}
+
+/**
+ * Run every 30-minute token renewal that is running now, as if the time had
+ * passed: the widget's own interval callback, not a stand-in. Returns how many ran.
+ */
+export async function fireTokenRenewal(page: E2EPage): Promise<number> {
+  const ran = await page.evaluate(() => {
+    const timers = (window as any).__ezpRenewals as Map<unknown, { run: () => void; live: boolean }>
+    const live = Array.from(timers.values()).filter((timer) => timer.live)
+    live.forEach((timer) => timer.run())
+    return live.length
+  })
+  await page.waitForChanges()
+  return ran
+}
+
+/**
+ * The widget's sign-in state as its auth store holds it now. The store lives
+ * in a module of the page, so the loaded chunks are imported again by URL,
+ * which hands back the same module. Throws when the store isn't found, so a
+ * test never passes on a reading it didn't make.
+ */
+export async function getAuthState(
+  page: E2EPage,
+): Promise<{ isAuthorized: boolean; accessToken: string }> {
+  const state = await page.evaluate(async () => {
+    // Built at run time: a literal `import()` would be turned into a
+    // `require` by the test transpiler, which the page doesn't have.
+    const load = new Function('url', 'return import(url)') as (url: string) => Promise<any>
+    const urls = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((url) => url.startsWith(location.origin) && /\.js(\?|$)/.test(url))
+    for (const url of urls) {
+      let mod: any
+      try {
+        mod = await load(url)
+      } catch {
+        continue
+      }
+      for (const value of Object.values(mod) as any[]) {
+        if (
+          value?.state &&
+          typeof value.state.isAuthorized === 'boolean' &&
+          typeof value.state.accessToken === 'string' &&
+          'codeVerifier' in value.state
+        ) {
+          return {
+            isAuthorized: value.state.isAuthorized as boolean,
+            accessToken: value.state.accessToken as string,
+          }
+        }
+      }
+    }
+    return null
+  })
+  if (!state) throw new Error('getAuthState: the auth store is not among the loaded chunks')
+  return state
+}
+
+/**
+ * Move `<ezp-printing>` into a new `<div>` at the end of the body, in one go,
+ * the way a framework moves an element it keeps.
+ */
+export async function moveWidget(page: E2EPage): Promise<void> {
+  await page.evaluate(() => {
+    const element = document.querySelector('ezp-printing')!
+    const parent = document.createElement('div')
+    document.body.appendChild(parent)
+    parent.appendChild(element)
+  })
+  await page.waitForChanges()
 }
 
 /** JSON body of a recorded request. */
