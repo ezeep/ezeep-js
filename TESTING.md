@@ -35,6 +35,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
   — conditional rendering + event payloads (`newSpecPage`).
 
 **E2E tests (277):** real headless Chromium, real components/services/stores,
+**E2E tests (218):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
