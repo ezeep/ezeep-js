@@ -1,5 +1,5 @@
 import { Component, Host, h, Prop, State, Event, EventEmitter, Listen } from '@stencil/core'
-import { EzpAuthorizationService } from '../../services/auth'
+import { EzpAuthorizationService, onSessionConfirmed, pendingAuthCheck } from '../../services/auth'
 import authStore from '../../services/auth'
 import { subscribeToLanguageChange } from '../../utils/utils'
 import i18next from 'i18next'
@@ -27,6 +27,19 @@ export class EzpAuth {
    * for a different account than the one stored.
    */
   @State() codeExchangePending: boolean = false
+  /**
+   * True while a session check started by this flow (see `open()` of
+   * `ezp-printing`) is still running. Until it is in, nothing is decided:
+   * the processing status is shown, neither the login dialog nor a popup.
+   */
+  @State() checkingSession: boolean = false
+  /**
+   * True when sign-in is needed after this flow waited for its session check.
+   * By then the browser may no longer count the click that started the flow,
+   * and block a pop-up opened without one, so under hidelogin the login dialog
+   * is shown instead and its button opens the pop-up.
+   */
+  @State() signInNeedsClick: boolean = false
 
   @Event() authCancel: EventEmitter<MouseEvent>
   @Event() authSuccess: EventEmitter<void>
@@ -62,16 +75,18 @@ export class EzpAuth {
         return
       }
     }
-    if (this.codeExchangePending && this.showsSignInStatus()) {
+    if ((this.codeExchangePending || this.signInNeedsClick) && this.showsSignInStatus()) {
       // Same rule: this dialog stands in for the sign-in status here.
       this.listenStatusCancel()
       return
     }
+    this.settled = true
     this.authCancel.emit()
   }
 
   @Listen('statusCancel')
   listenStatusCancel() {
+    this.settled = true
     // Cancelling sign-in from the file trigger aborts the whole flow and clears
     // the selected files (parity with the pre-redesign Cancel button). The button
     // trigger has no pending selection, so it just closes the auth dialog.
@@ -85,21 +100,76 @@ export class EzpAuth {
   oauthPopupWindow: Window | null = null
   previousUrl: string | null = null
   private unsubscribeLanguage?: () => void
+  /** Taken off the page, e.g. cancelled while the session check was running. */
+  private removed = false
+  /**
+   * True once `decide()` has asked the user to sign in, or let them through.
+   * From then on, a session that appears some other way moves the flow on.
+   */
+  private decided = false
+  /** True once the flow has moved on or been cancelled: nothing more is emitted. */
+  private settled = false
+  private unsubscribeSession?: () => void
 
   connectedCallback() {
+    this.removed = false
     this.unsubscribeLanguage = subscribeToLanguageChange(this)
+    this.unsubscribeSession = onSessionConfirmed(() => {
+      // After the check or the exchange is through: it may still have more
+      // to do once it has said so.
+      Promise.resolve().then(() => this.signedInMeanwhile())
+    })
   }
 
   disconnectedCallback() {
+    this.removed = true
     this.unsubscribeLanguage?.()
+    this.unsubscribeSession?.()
     // Don't leave the message listener behind when the component is removed.
     window.removeEventListener('message', this.receiveMessage)
   }
 
+  /**
+   * A session became confirmed while the user was being asked to sign in: a
+   * session check accepted the token, say the one the provider gave at the
+   * 30-minute renewal, for a new `tokenProvider` or in the host's
+   * `checkAuth()`, or a code exchange issued one. Nothing is left to sign in
+   * to, so the flow moves on, as `decide()` would have had the session been
+   * there before.
+   *
+   * Only a confirmation counts (see `confirmSession`), not `isAuthorized`
+   * turning true: without a provider that is also the hint from an earlier
+   * visit, copied while the start-up check is still out, which may be stale.
+   * So a token the API turns down leaves the sign-in step as it was, and
+   * nothing here starts a check of its own. A check that accepts a session
+   * confirmed before the step came up says nothing new either, so the dialog
+   * a signed-in user goes on from by its button stays up. A host code that is
+   * still to be exchanged holds this too, as it holds `decide()`: it may be
+   * for another account.
+   */
+  private signedInMeanwhile() {
+    if (!this.decided || this.removed || this.codeExchangePending) return
+    if (authStore.state.isAuthorized) this.moveOn()
+  }
+
+  /**
+   * On to the print step, once. A sign-in pop-up that is still open is closed:
+   * the session is there, and signing in there as well could only end in a
+   * code that nobody exchanges, possibly for another account.
+   */
+  private moveOn() {
+    if (this.settled) return
+    this.settled = true
+    window.removeEventListener('message', this.receiveMessage)
+    if (this.oauthPopupWindow && !this.oauthPopupWindow.closed) this.oauthPopupWindow.close()
+    this.oauthPopupWindow = null
+    this.authCancel.emit()
+    this.authSuccess.emit()
+  }
+
   openSignInWindow(url: string, name: string) {
     if (authStore.state.isAuthorized) {
-      this.authCancel.emit()
-      this.authSuccess.emit()
+      this.moveOn()
       return
     }
 
@@ -154,6 +224,32 @@ export class EzpAuth {
 
   private showsSignInStatus(): boolean {
     return this.hidelogin && (this.trigger === 'button' || this.trigger === 'file')
+  }
+
+  /**
+   * Under hidelogin, a signed-in user goes straight on to the print options.
+   * With `button` and `file`, `isAuthorized` is enough, as it always was.
+   * With any other trigger the widget has to hold a token as well: without a
+   * provider, `isAuthorized` is the hint an earlier visit left until the
+   * start-up check has answered, also when the stored refresh token was just
+   * turned down, and going on with it would open the print options with no
+   * token. The login dialog is shown then, as it always was for `custom`.
+   */
+  private passesStraightOn(): boolean {
+    if (!this.hidelogin || !authStore.state.isAuthorized) return false
+    return this.showsSignInStatus() || authStore.state.accessToken !== ''
+  }
+
+  /**
+   * The processing status instead of the login dialog: while the session
+   * check runs, and whenever nothing is asked of the user. That includes
+   * passing straight through under hidelogin with any trigger, so the dialog
+   * does not flash up on the way.
+   */
+  private showsStatus(): boolean {
+    if (this.checkingSession) return true
+    if (this.codeExchangePending || this.signInNeedsClick) return false
+    return this.showsSignInStatus() || this.passesStraightOn()
   }
 
   /** A blocked window.open() returns null, or a window that is closed / has no `closed` flag. */
@@ -220,12 +316,15 @@ export class EzpAuth {
    *
    * Resolves to what happened: `signed-in`; `rejected` when the endpoint
    * refused the code itself; `failed` when the attempt did not get that far
-   * (network or server error), so the code is still unsettled.
+   * (network or server error), so the code is still unsettled. `hostCode` for
+   * the code the host handed in (see `getAccessToken`).
    */
-  private async exchangeCode(): Promise<'signed-in' | 'rejected' | 'failed'> {
+  private async exchangeCode({ hostCode = false } = {}): Promise<
+    'signed-in' | 'rejected' | 'failed'
+  > {
     let outcome: 'signed-in' | 'rejected' | 'failed'
     try {
-      outcome = (await this.auth.getAccessToken()) === true ? 'signed-in' : 'rejected'
+      outcome = (await this.auth.getAccessToken({ hostCode })) === true ? 'signed-in' : 'rejected'
     } catch {
       outcome = 'failed'
     }
@@ -238,8 +337,7 @@ export class EzpAuth {
       )
       return outcome
     }
-    this.authCancel.emit()
-    this.authSuccess.emit()
+    this.moveOn()
     return outcome
   }
 
@@ -257,7 +355,7 @@ export class EzpAuth {
    */
   private async exchangeHostCode(): Promise<'signed-in' | 'rejected' | 'failed'> {
     authStore.state.code = this.code
-    const outcome = await this.exchangeCode()
+    const outcome = await this.exchangeCode({ hostCode: true })
     this.codeExchangePending = outcome === 'failed'
     return outcome
   }
@@ -275,6 +373,34 @@ export class EzpAuth {
   async componentWillLoad() {
     this.auth = new EzpAuthorizationService(this.redirectURI, this.clientID)
 
+    const check = pendingAuthCheck()
+    if (check) {
+      // Not awaited here: the first render waits for componentWillLoad, and
+      // the processing status should be on screen while the check runs.
+      this.checkingSession = true
+      this.decideAfter(check)
+      return
+    }
+
+    await this.decide()
+  }
+
+  private async decideAfter(check: Promise<unknown>) {
+    await check.catch((): void => undefined)
+    // Cancelled meanwhile: nothing is left to decide, and no popup may open.
+    if (this.removed) return
+    // The status stays up until the decision is made, so the login dialog
+    // never flashes on the way straight through.
+    await this.decide({ afterWait: true })
+    this.checkingSession = false
+  }
+
+  /**
+   * Go straight on with a session, or ask the user to sign in. `afterWait`
+   * when the flow had to wait for a session check first, so the click that
+   * started it may no longer allow a pop-up.
+   */
+  private async decide({ afterWait = false } = {}) {
     if (this.code) {
       // A host-supplied code is single-use, and this component mounts again on
       // every open with the same attribute. Skip only the code this page has
@@ -285,8 +411,7 @@ export class EzpAuth {
       // one (someone else signed in through the host on this browser), and
       // must replace it rather than print as the previous user.
       if (authStore.state.isAuthorized && this.code === authStore.state.exchangedCode) {
-        this.authCancel.emit()
-        this.authSuccess.emit()
+        this.moveOn()
         return
       }
       // On success the events are out; nothing below applies any more (and the
@@ -299,22 +424,27 @@ export class EzpAuth {
       await this.auth.generateCodeChallenge(authStore.state.codeVerifier)
       this.auth.buildAuthURI()
     }
+    this.decided = true
 
     // An unsettled host code holds everything here: no automatic pass on a
     // stored session, no popup. The dialog is shown; "Sign in" retries.
     if (this.codeExchangePending) return
 
-    if (this.hidelogin && (this.trigger === 'button' || this.trigger === 'file')) {
-      if (authStore.state.isAuthorized) {
+    if (this.hidelogin) {
+      if (this.passesStraightOn()) {
         // Already signed in: no sign-in popup is needed, so skip straight to the
-        // print options. Mirrors the authorized branch of openSignInWindow
-        // (authURI isn't built when already authorized, so we can't call it here).
-        this.authCancel.emit()
-        this.authSuccess.emit()
-      } else {
+        // print options, whatever the trigger. Mirrors the authorized branch of
+        // openSignInWindow (authURI isn't built when already authorized, so we
+        // can't call it here).
+        this.moveOn()
+      } else if (this.trigger === 'button' || this.trigger === 'file') {
         // Not signed in: trigger sign-in directly so the "Continue to print
         // options" click leads to sign-in, without an extra confirmation button.
-        this.openSignInWindow(this.auth.authURI.toString(), 'ezeep Login')
+        // Only these triggers: the popup needs the user's click to open.
+        // After a wait that click may have run out, so the login dialog asks
+        // for a fresh one instead of the pop-up being blocked.
+        if (afterWait) this.signInNeedsClick = true
+        else this.openSignInWindow(this.auth.authURI.toString(), 'ezeep Login')
       }
     }
   }
@@ -331,7 +461,7 @@ export class EzpAuth {
             instance="popup-blocked"
             key="popup-blocked"
           />
-        ) : this.showsSignInStatus() && !this.codeExchangePending ? (
+        ) : this.showsStatus() ? (
           <ezp-status description={i18next.t('login_dialog.action')} processing cancel></ezp-status>
         ) : (
           <ezp-dialog
