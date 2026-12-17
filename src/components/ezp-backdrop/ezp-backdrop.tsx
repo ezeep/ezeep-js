@@ -17,8 +17,11 @@ export class EzpBackdrop {
   }
 
   @Listen('animationend')
-  listenAnimationEnd() {
-    if (!this.visible) {
+  listenAnimationEnd(event: AnimationEvent) {
+    // Only the fade-out ends a hide. The fade-in's `animationend` can arrive
+    // after the backdrop was told to hide, and would announce the end early
+    // (and then a second time, when the fade-out really ends).
+    if (!this.visible && event.animationName === 'host-out') {
       this.backdropHideEnd.emit()
     }
   }

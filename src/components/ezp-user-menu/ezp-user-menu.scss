@@ -98,6 +98,18 @@
     color: var(--ezp-theme-solid);
     margin: calc(var(--ezp-spacing-2) * -1) 0;
   }
+
+  /* "Log out" is a button made to look like the links above it. */
+  @at-root {
+    button#{&} {
+      appearance: none;
+      border: 0;
+      font: inherit;
+      margin: 0;
+      text-align: start;
+      width: 100%;
+    }
+  }
 }
 
 .caption {
