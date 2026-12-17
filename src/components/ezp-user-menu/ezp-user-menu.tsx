@@ -1,5 +1,5 @@
 import { Component, Host, Prop, Event, Element, EventEmitter, Watch, h } from '@stencil/core'
-import authStore, { EzpAuthorizationService } from '../../services/auth'
+import authStore, { EzpAuthorizationService, usesProvidedToken } from '../../services/auth'
 import userStore from '../../services/user'
 import { IconNameTypes, ThemeTypes, AppearanceTypes } from '../../shared/types'
 import { storage } from '../../shared/storage'
@@ -144,12 +144,16 @@ export class EzpUserMenu {
               <ezp-label text={link.title} />
             </a>
           ))}
-          {/* An action, not a destination: a button, so that Tab stops on it
-              and Enter and Space press it. */}
-          <button id="logout" class="link" type="button" onClick={this.logOut}>
-            <ezp-icon class="link__icon" name="logout" />
-            <ezp-label text={i18next.t('user_menu.logout')} />
-          </button>
+          {/* Signed in with the host's token, the next flow would ask the
+              provider again and sign the user straight back in. */}
+          {!usesProvidedToken() && (
+            // An action, not a destination: a button, so that Tab stops on it
+            // and Enter and Space press it.
+            <button id="logout" class="link" type="button" onClick={this.logOut}>
+              <ezp-icon class="link__icon" name="logout" />
+              <ezp-label text={i18next.t('user_menu.logout')} />
+            </button>
+          )}
         </div>
         <div id="theme">
           <ezp-label class="caption" text={`${i18next.t('user_menu.theme')}:`} weight="heavy" />
