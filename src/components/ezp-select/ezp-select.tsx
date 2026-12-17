@@ -1,4 +1,15 @@
-import { Component, Host, Prop, State, Watch, Element, Event, EventEmitter, h } from '@stencil/core'
+import {
+  Component,
+  Host,
+  Prop,
+  State,
+  Watch,
+  Element,
+  Event,
+  EventEmitter,
+  Method,
+  h,
+} from '@stencil/core'
 import { SelectFlowTypes, SelectOptionType, IconNameTypes } from '../../shared/types'
 
 /**
@@ -126,6 +137,16 @@ export class EzpSelect {
   @Watch('preSelected')
   preSelectedChanged() {
     this.preSelect()
+  }
+
+  /**
+   * Go back to the placeholder. For a choice the owner turned down without
+   * `preSelected` ever changing: the select has already shown it by then, and
+   * no watcher fires to take it back.
+   */
+  @Method()
+  async clearSelection(): Promise<void> {
+    this.selected = EMPTY_SELECTION
   }
 
   /**

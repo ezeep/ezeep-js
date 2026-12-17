@@ -34,7 +34,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 - [src/components/ezp-status/ezp-status.spec.tsx](src/components/ezp-status/ezp-status.spec.tsx)
   — conditional rendering + event payloads (`newSpecPage`).
 
-**E2E tests (218):** real headless Chromium, real components/services/stores,
+**E2E tests (270):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
@@ -62,10 +62,19 @@ faked network (see [E2E harness](#e2e-harness)).
   — the print options and the print itself: printer preselection and remembered
   settings, capability-driven options, the exact `Print` request body, upload →
   print → status polling, multi-file / partial / failed / retried / cancelled
-  jobs, an access token that expires mid-session (one refresh, then the retry
+  jobs, the long timers (polling budget, pull-print timeout, periodic token
+  refresh), an access token that expires mid-session (one refresh, then the retry
   works), pull-print queues and their driver errors, print-by-URL (incl. its
   failures and the expired-file reprint), and
   leaving the card.
+- [ezp-printer-selection.settings.e2e.ts](src/components/ezp-printer-selection/ezp-printer-selection.settings.e2e.ts)
+  — what each print setting puts into the `Print` request (defaults, duplex,
+  colour, orientation, custom paper, copies, page ranges), and the options when
+  one of the requests they load from fails.
+- [ezp-printing.journeys.e2e.ts](src/components/ezp-printing/ezp-printing.journeys.e2e.ts)
+  — whole journeys: in German with no English text leaking through (checked
+  against `de.json` / `en.json`), with a 9 MB file, and with two components on
+  one page.
 - [ezp-user-menu.e2e.ts](src/components/ezp-user-menu/ezp-user-menu.e2e.ts) —
   account links, theme and appearance switching, logout (token revoked, session
   cleared, printer settings kept).
@@ -104,6 +113,10 @@ expect(jsonBody(print).printerid).toBe('printer-1')
   (`printResponses`, `statusResponses`), routes that fail at network level
   (`failing`) and seeded storage. `updateBackend` changes them mid-test, and
   `expireAccessToken` makes the next API call answer 401.
+- **Long timers** — `clock: 1000` runs the page's timers of two seconds or more
+  a thousand times faster, so the 10-minute polling budget, the 30-second
+  pull-print timeout and the 30-minute token refresh fit into a test. Shorter
+  timers (debounces, animations, tooltips) keep their real pace.
 - **Sign-in** — `window.open` returns a hidden same-page window (or `null` with
   `popup: 'blocked'`); `postAuthCode` then delivers the code as the popup would.
   The fake token endpoint only accepts `VALID_CODE` and refresh tokens it issued.

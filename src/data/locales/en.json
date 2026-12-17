@@ -76,6 +76,10 @@
         "remove_files": "Remove files",
         "continue": "Continue to print options"
     },
+    "stepper": {
+        "decrease": "Decrease {{label}}",
+        "increase": "Increase {{label}}"
+    },
     "user_menu": {
         "theme": "Color theme",
         "appearance": "Appearance",

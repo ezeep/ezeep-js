@@ -252,6 +252,10 @@ export namespace Components {
     }
     interface EzpSelect {
         /**
+          * Go back to the placeholder. For a choice the owner turned down without `preSelected` ever changing: the select has already shown it by then, and no watcher fires to take it back.
+         */
+        "clearSelection": () => Promise<void>;
+        /**
           * Description...
           * @default false
          */
