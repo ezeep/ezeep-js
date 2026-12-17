@@ -127,7 +127,15 @@ export class EzpUserMenu {
       <Host class={this.open ? 'is-open' : ''}>
         <div id="header">
           <ezp-label ellipsis id="name" weight="heavy" text={this.name} />
-          <ezp-icon-button id="close" level="tertiary" icon="close" onClick={this.handleClose} />
+          <ezp-icon-button
+            /* A real button: without a type it renders as an `<a>` with no
+               `href`, which the keyboard cannot reach. */
+            type="button"
+            id="close"
+            level="tertiary"
+            icon="close"
+            onClick={this.handleClose}
+          />
         </div>
         <div id="links">
           {this.links.map((link) => (
@@ -139,10 +147,12 @@ export class EzpUserMenu {
           {/* Signed in with the host's token, the next flow would ask the
               provider again and sign the user straight back in. */}
           {!usesProvidedToken() && (
-            <a class="link" onClick={this.logOut}>
+            // An action, not a destination: a button, so that Tab stops on it
+            // and Enter and Space press it.
+            <button id="logout" class="link" type="button" onClick={this.logOut}>
               <ezp-icon class="link__icon" name="logout" />
               <ezp-label text={i18next.t('user_menu.logout')} />
-            </a>
+            </button>
           )}
         </div>
         <div id="theme">

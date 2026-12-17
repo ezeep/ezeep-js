@@ -344,6 +344,52 @@ describe('ezp-auth (e2e)', () => {
       await waitForPrintOptions(page)
     })
 
+    it('swaps the dialog’s icon with its message: a warning while blocked, the logo to sign in', async () => {
+      const page = await openPrinting({ popup: 'blocked' })
+      await chooseFiles(page, 'report.pdf')
+      await click(page, `${UPLOAD} >>> #continue`)
+      await waitForInstance(page, 'ezp-dialog', 'login')
+      const icon = `${AUTH} >>> ezp-dialog >>> #body ezp-icon`
+      // What is drawn, not what the icon is called: the glyph is fetched.
+      const glyph = async () => {
+        await page.waitForFunction(
+          (el: Element) => el.shadowRoot!.querySelector('svg') !== null,
+          {},
+          (await page.$(icon))!,
+        )
+        return page.$eval(icon, (el: any) => ({
+          name: el.name as string,
+          drawn: el.shadowRoot!.querySelector('svg')!.innerHTML.trim() as string,
+        }))
+      }
+      const logo = await glyph()
+      expect(logo.name).toBe('logo')
+
+      await click(page, DIALOG_ACTION)
+      await waitForInstance(page, 'ezp-dialog', 'popup-blocked')
+      await page.waitForFunction(
+        (el: Element, old: string) => el.shadowRoot!.querySelector('svg')?.innerHTML.trim() !== old,
+        {},
+        (await page.$(icon))!,
+        logo.drawn,
+      )
+      const warning = await glyph()
+      expect(warning.name).toBe('exclamation-mark')
+      expect(warning.drawn).not.toBe(logo.drawn)
+
+      // Popups allowed: back to the sign-in dialog, and to its logo.
+      await updateBackend(page, { popup: 'iframe' })
+      await click(page, DIALOG_ACTION)
+      await waitForInstance(page, 'ezp-dialog', 'login')
+      await page.waitForFunction(
+        (el: Element, expected: string) =>
+          el.shadowRoot!.querySelector('svg')?.innerHTML.trim() === expected,
+        {},
+        (await page.$(icon))!,
+        logo.drawn,
+      )
+    })
+
     it('closing the blocked-popup dialog keeps the files when a sign-in dialog was shown', async () => {
       const page = await openPrinting({ popup: 'blocked' })
       await chooseFiles(page, 'report.pdf')

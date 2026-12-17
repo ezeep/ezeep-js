@@ -34,7 +34,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 - [src/components/ezp-status/ezp-status.spec.tsx](src/components/ezp-status/ezp-status.spec.tsx)
   — conditional rendering + event payloads (`newSpecPage`).
 
-**E2E tests (330):** real headless Chromium, real components/services/stores,
+**E2E tests (412):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
@@ -109,7 +109,7 @@ faked network (see [E2E harness](#e2e-harness)).
   one page.
 - [ezp-user-menu.e2e.ts](src/components/ezp-user-menu/ezp-user-menu.e2e.ts) —
   account links, theme and appearance switching, logout (token revoked, session
-  cleared, printer settings kept).
+  cleared, printer settings kept), and all of it with the keyboard alone.
 - [ezp-file-name.e2e.ts](src/components/ezp-file-name/ezp-file-name.e2e.ts) —
   a file name at a real width: middle clipping, the tooltip (delay, hover,
   focus, Escape, placement and flipping, closing on scroll), click/tap to
@@ -121,6 +121,18 @@ faked network (see [E2E harness](#e2e-harness)).
   [ezp-status](src/components/ezp-status/ezp-status.e2e.ts) — each control on
   its own with real mouse/keyboard input: keyboard navigation, focus trap,
   key filtering, debounce, ARIA state.
+- [ezp-text-button](src/components/ezp-text-button/ezp-text-button.e2e.ts),
+  [ezp-icon-button](src/components/ezp-icon-button/ezp-icon-button.e2e.ts) —
+  the two buttons as a real button and as a link: clicks, Tab/Enter/Space,
+  disabled, the colours of each level.
+- [ezp-icon](src/components/ezp-icon/ezp-icon.e2e.ts) — the glyph fetched from
+  the component's assets: sizes, colour, a name that changes, a glyph that does
+  not exist.
+- [ezp-label](src/components/ezp-label/ezp-label.e2e.ts) — type scale, wrapping,
+  clipping, and `isTruncated()` at a real width.
+- [ezp-backdrop](src/components/ezp-backdrop/ezp-backdrop.e2e.ts) — fade in and
+  out, and the `backdropHideStart` / `backdropHideEnd` events that hang on the
+  CSS animation.
 
 ## E2E harness
 
@@ -178,6 +190,9 @@ Things the harness does for you, and why:
   between tests running at the same time. Two consequences: the harness's own
   bookkeeping keys (`__ezpSeeded`, `__ezpBackend`) sit in the same store, and a
   test cannot tell the two web storages apart.
+- `setHoverMedia` says whether the device can hover. Hover styles sit behind
+  `@media (hover: hover)`, which is true on a laptop and false on the CI runner,
+  and Chromium has no switch for it. A test of a hover style has to call it.
 - `click` centres its target first: the print options have a sticky footer that
   covers controls at the bottom of the scroll area.
 - `waitFor` polls `page.$$` instead of `page.waitForSelector`, which does not

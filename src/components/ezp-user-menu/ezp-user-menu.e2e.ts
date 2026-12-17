@@ -10,6 +10,7 @@ import {
   openPrinting,
   removeFiles,
   textOf,
+  waitFor,
   waitForCall,
 } from '../../testing/mock-backend'
 
@@ -121,7 +122,7 @@ describe('ezp-user-menu (e2e)', () => {
     const page = await openMenu()
     const finished = await page.spyOnEvent('printFinished')
 
-    await click(page, `${MENU} >>> a.link:not([href])`)
+    await click(page, `${MENU} >>> #logout`)
     await waitForCall(page, 'Revoke')
 
     const [revoke] = await getCalls(page, 'Revoke')
@@ -141,7 +142,7 @@ describe('ezp-user-menu (e2e)', () => {
       storage: { printer: JSON.stringify(printer), printerSettings: JSON.stringify(settings) },
     })
 
-    await click(page, `${MENU} >>> a.link:not([href])`)
+    await click(page, `${MENU} >>> #logout`)
     await waitForCall(page, 'Revoke')
 
     // They belong to the browser profile, not to the session.
@@ -151,7 +152,7 @@ describe('ezp-user-menu (e2e)', () => {
 
   it('requires a fresh sign-in after logging out', async () => {
     const page = await openMenu()
-    await click(page, `${MENU} >>> a.link:not([href])`)
+    await click(page, `${MENU} >>> #logout`)
     await waitForCall(page, 'Revoke')
 
     await goToSignIn(page)
@@ -159,6 +160,144 @@ describe('ezp-user-menu (e2e)', () => {
     // Signed out: "Sign in" now opens the popup instead of skipping ahead.
     expect((await getPopup(page)).opens).toBe(1)
     expect(await page.find(OPTIONS)).toBeNull()
+  })
+
+  describe('with the keyboard', () => {
+    /** Where focus is, through every shadow root. */
+    const focusPath = (page: E2EPage): Promise<string> =>
+      page.evaluate(() => {
+        const path: string[] = []
+        let el: any = document.activeElement
+        while (el) {
+          // Hosts by id only: their classes (`hydrated`, `is-open`) come and go.
+          const ownClass = !el.shadowRoot && el.className ? `.${el.className.split(' ')[0]}` : ''
+          const name = el.id ? `#${el.id}` : ownClass
+          path.push(el.tagName.toLowerCase() + name)
+          el = el.shadowRoot?.activeElement
+        }
+        return path.join(' > ')
+      })
+
+    /** Press Tab until focus is on a control whose path contains `target`. */
+    async function tabTo(page: E2EPage, target: string, limit = 40): Promise<string[]> {
+      const stops: string[] = []
+      for (let i = 0; i < limit; i++) {
+        await page.keyboard.press('Tab')
+        const path = await focusPath(page)
+        stops.push(path)
+        if (path.includes(target)) return stops
+      }
+      throw new Error(`Tab never reached "${target}". Stops:\n${stops.join('\n')}`)
+    }
+
+    /** Open the menu from its toggle with the keyboard alone. */
+    async function openMenuWithKeyboard(): Promise<E2EPage> {
+      const page = await openPrinting({ signedIn: true })
+      await goToPrintOptions(page)
+      await tabTo(page, 'ezp-icon-button#toggle-menu')
+      await page.keyboard.press('Enter')
+      await page.waitForFunction(
+        (menu: Element) => getComputedStyle(menu).opacity === '1',
+        {},
+        (await page.$(MENU))!,
+      )
+      return page
+    }
+
+    it('while closed, nothing in the menu is a Tab stop', async () => {
+      const page = await openPrinting({ signedIn: true })
+      await goToPrintOptions(page)
+      // The menu mounts with its closing transition; let that finish.
+      await page.waitForFunction(
+        (menu: Element) => getComputedStyle(menu).visibility === 'hidden',
+        {},
+        (await page.$(MENU))!,
+      )
+
+      // Round every control of the print options, and on into a second lap.
+      const stops = await tabTo(page, 'ezp-text-button#cancel')
+      stops.push(...(await tabTo(page, 'ezp-text-button#cancel')))
+
+      expect(stops.filter((stop) => stop.includes('ezp-user-menu'))).toEqual([])
+    })
+
+    it('looks like the links above it, though "Log out" is a button', async () => {
+      const page = await openMenuWithKeyboard()
+
+      const looks = await page.$eval(MENU, (menu) => {
+        const look = (el: Element) => {
+          const style = getComputedStyle(el)
+          const rect = el.getBoundingClientRect()
+          return {
+            left: rect.left,
+            width: rect.width,
+            height: rect.height,
+            background: style.backgroundColor,
+            border: style.borderTopWidth,
+            font: style.fontFamily,
+            // Where the label starts inside the row.
+            label: el.querySelector('ezp-label')!.getBoundingClientRect().left - rect.left,
+          }
+        }
+        const root = menu.shadowRoot!
+        return {
+          link: look(root.querySelector('a.link')!),
+          logout: look(root.querySelector('#logout')!),
+        }
+      })
+
+      expect(looks.logout).toEqual(looks.link)
+    })
+
+    it('opens from its toggle, and its close button is reached and pressed', async () => {
+      const page = await openMenuWithKeyboard()
+
+      await tabTo(page, 'ezp-user-menu > ezp-icon-button#close')
+      await page.keyboard.press('Enter')
+      await page.waitForChanges()
+
+      expect(await isOpen(page)).toBe(false)
+    })
+
+    it('reaches the account links, the themes and the appearances', async () => {
+      const page = await openMenuWithKeyboard()
+
+      const stops = await tabTo(page, 'ezp-user-menu > button.tab')
+      const inMenu = stops
+        .filter((stop) => stop.includes('ezp-user-menu'))
+        .map((stop) => stop.split('ezp-user-menu > ')[1])
+
+      expect(inMenu.filter((stop) => stop.startsWith('a.link'))).toHaveLength(2)
+      expect(inMenu.some((stop) => stop.startsWith('button.swatch'))).toBe(true)
+    })
+
+    it('switches the theme with a key press', async () => {
+      const page = await openMenuWithKeyboard()
+      expect(await hostClasses(page)).toContain('cyan')
+
+      // The first swatch is pink.
+      await tabTo(page, 'ezp-user-menu > button.swatch')
+      await page.keyboard.press('Space')
+      await page.waitForChanges()
+
+      expect(await hostClasses(page)).toContain('pink')
+      expect(await hostClasses(page)).not.toContain('cyan')
+    })
+
+    it('logs out', async () => {
+      const page = await openMenuWithKeyboard()
+      const loggedOut = await page.spyOnEvent('logoutEmitter')
+
+      await tabTo(page, 'ezp-user-menu > button#logout')
+      await page.keyboard.press('Enter')
+      await waitForCall(page, 'Revoke')
+
+      // Back on the upload card, signed out.
+      await waitFor(page, `${UPLOAD} >>> #dropzone`)
+      expect(loggedOut).toHaveReceivedEventTimes(1)
+      expect(await getStorage(page, 'refreshToken')).toBeNull()
+      expect(await page.find(OPTIONS)).toBeNull()
+    })
   })
 })
 

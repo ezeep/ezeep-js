@@ -60,7 +60,8 @@ export class EzpInput {
     this.value = target.value ? target.value : this.type === 'number' ? 0 : ''
     this.timeout = setTimeout(() => {
       this.inputValueChanged.emit({
-        type: this.eventType.toLowerCase(),
+        // Optional: a field used on its own still has to report its change.
+        type: (this.eventType ?? '').toLowerCase(),
         value: this.value,
       })
     }, 500)

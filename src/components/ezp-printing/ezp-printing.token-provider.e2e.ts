@@ -423,7 +423,7 @@ describe('ezp-printing with a host token provider (e2e)', () => {
     // Logging out of the widget would last only until the next flow asks the
     // provider again.
     expect(await page.find(`${MENU} >>> #links`)).not.toBeNull()
-    expect(await page.find(`${MENU} >>> a.link:not([href])`)).toBeNull()
+    expect(await page.find(`${MENU} >>> #logout`)).toBeNull()
     expect(await page.$$eval(`${MENU} >>> a.link[href]`, (links) => links.length)).toBe(2)
   })
 
@@ -436,7 +436,7 @@ describe('ezp-printing with a host token provider (e2e)', () => {
     await continueWith(page)
     await waitForPrintOptions(page)
 
-    expect(await page.find(`${MENU} >>> a.link:not([href])`)).not.toBeNull()
+    expect(await page.find(`${MENU} >>> #logout`)).not.toBeNull()
   })
 
   it('logOut() revokes nothing, and the next flow asks the provider again', async () => {
