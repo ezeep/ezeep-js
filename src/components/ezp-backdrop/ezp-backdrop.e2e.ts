@@ -93,6 +93,30 @@ describe('ezp-backdrop (e2e)', () => {
     expect(hideEnd).toHaveReceivedEventTimes(1)
   })
 
+  it('does not take the end of the fade-in for the end of the hide', async () => {
+    // A slow fade-out, so that the hide is still under way below.
+    const page = await openBackdrop('1500ms')
+    await waitForOpacity(page, '1')
+    const hideEnd = await page.spyOnEvent('backdropHideEnd')
+
+    // After a quick click the fade-in's `animationend` arrives when the
+    // backdrop is already told to hide. When that happens is up to the
+    // browser, so the late event is fired here, for the test to see it
+    // every time.
+    await page.$eval('ezp-backdrop', (el: any) => {
+      el.visible = false
+      el.dispatchEvent(new AnimationEvent('animationend', { animationName: 'host-in' }))
+    })
+    await page.waitForChanges()
+
+    expect(hideEnd).toHaveReceivedEventTimes(0)
+
+    await waitForOpacity(page, '0')
+    await page.waitForChanges()
+
+    expect(hideEnd).toHaveReceivedEventTimes(1)
+  })
+
   it('hidden by its owner: fades out and announces only the end', async () => {
     const page = await openBackdrop()
     await waitForOpacity(page, '1')

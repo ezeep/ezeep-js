@@ -190,6 +190,7 @@ describe('ezp-icon-button (e2e)', () => {
 
     it('quaternary never gets a background, hovered or not', async () => {
       const page = await openButton('type="button" icon="close" level="quaternary"')
+      await setHoverMedia(page, 'ezp-icon-button', true)
 
       await (await page.find('ezp-icon-button')).hover()
 

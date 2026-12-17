@@ -38,6 +38,48 @@ async function openIcon(attributes: string, style = ''): Promise<E2EPage> {
   return page
 }
 
+/**
+ * Take over the answer to one glyph's request. With `hold`, the real answer is
+ * kept back until `releaseGlyph`; with `body`, the server answers 200 with that
+ * text instead. Requests for other glyphs go through untouched.
+ */
+const interceptGlyph = (
+  page: E2EPage,
+  name: string,
+  answer: { hold: true } | { body: string; contentType: string },
+) =>
+  page.evaluate(
+    (file: string, answer: any) => {
+      const realFetch = window.fetch.bind(window)
+      const w = window as any
+      w.glyphAnswered = false
+      window.fetch = async (input: any, init?: any) => {
+        if (!String(input?.url ?? input).endsWith(file)) return realFetch(input, init)
+        let response: Response
+        if (answer.hold) {
+          const real = await realFetch(input, init)
+          // Read here, so that nothing but the release decides when it answers.
+          const text = await real.text()
+          await new Promise<void>((release) => (w.releaseGlyph = release))
+          response = new Response(text, { status: real.status })
+        } else {
+          response = new Response(answer.body, {
+            status: 200,
+            headers: { 'Content-Type': answer.contentType },
+          })
+        }
+        // A task later the icon has taken the answer, or dropped it.
+        setTimeout(() => (w.glyphAnswered = true), 0)
+        return response
+      }
+    },
+    `/glyph-${name}.svg`,
+    answer as any,
+  )
+
+const glyphAnswered = (page: E2EPage) =>
+  page.waitForFunction(() => (window as any).glyphAnswered === true, { timeout: 5000 })
+
 describe('ezp-icon (e2e)', () => {
   it('shows the glyph it is named after', async () => {
     const page = await openIcon('name="printer"')
@@ -119,15 +161,21 @@ describe('ezp-icon (e2e)', () => {
 
   it('ends on the last name when it changes again before the first glyph has arrived', async () => {
     const page = await openIcon('name="logo"')
+    // The answer for the name in between is kept back, so that it is the late
+    // one every time. Left to the server, it nearly always arrives first.
+    await interceptGlyph(page, 'printer', { hold: true })
 
     await page.$eval('ezp-icon', (el: any) => {
       el.name = 'printer'
       el.name = 'close'
     })
-
     await waitForGlyph(page, 'close')
-    // …and a late answer for the name in between does not replace it.
-    await new Promise((resolve) => setTimeout(resolve, 300))
+
+    await page.waitForFunction(() => typeof (window as any).releaseGlyph === 'function')
+    await page.evaluate(() => (window as any).releaseGlyph())
+    await glyphAnswered(page)
+    await page.waitForChanges()
+
     expect(await shownPathData(page)).toBe(pathData('close'))
   })
 
@@ -139,6 +187,23 @@ describe('ezp-icon (e2e)', () => {
       content: el.shadowRoot!.querySelector('#glyph')!.innerHTML.trim(),
     }))
     expect(glyph).toEqual({ hydrated: true, content: '' })
+  })
+
+  it('shows nothing when the server answers 200 with a page of its own for a missing glyph', async () => {
+    // A host app that serves its index page for every unknown path does this.
+    const page = await openIcon('name="logo"')
+    await interceptGlyph(page, 'no-such-glyph', {
+      body: '<!doctype html><html><body><h1>My app</h1><p>Page not found</p></body></html>',
+      contentType: 'text/html',
+    })
+
+    await page.$eval('ezp-icon', (el: any) => (el.name = 'no-such-glyph'))
+    await glyphAnswered(page)
+    await page.waitForChanges()
+
+    expect(
+      await page.$eval('ezp-icon', (el) => el.shadowRoot!.querySelector('#glyph')!.innerHTML.trim()),
+    ).toBe('')
   })
 
   it('drops the old glyph when renamed to one that does not exist', async () => {
