@@ -34,7 +34,7 @@ every PR (see [.github/workflows/node.js.yml](.github/workflows/node.js.yml)).
 - [src/components/ezp-status/ezp-status.spec.tsx](src/components/ezp-status/ezp-status.spec.tsx)
   — conditional rendering + event payloads (`newSpecPage`).
 
-**E2E tests (348):** real headless Chromium, real components/services/stores,
+**E2E tests (350):** real headless Chromium, real components/services/stores,
 faked network (see [E2E harness](#e2e-harness)).
 
 - [ezp-printing.e2e.ts](src/components/ezp-printing/ezp-printing.e2e.ts) — the
@@ -145,6 +145,9 @@ Things the harness does for you, and why:
   between tests running at the same time. Two consequences: the harness's own
   bookkeeping keys (`__ezpSeeded`, `__ezpBackend`) sit in the same store, and a
   test cannot tell the two web storages apart.
+- `setHoverMedia` says whether the device can hover. Hover styles sit behind
+  `@media (hover: hover)`, which is true on a laptop and false on the CI runner,
+  and Chromium has no switch for it. A test of a hover style has to call it.
 - `click` centres its target first: the print options have a sticky footer that
   covers controls at the bottom of the scroll area.
 - `waitFor` polls `page.$$` instead of `page.waitForSelector`, which does not

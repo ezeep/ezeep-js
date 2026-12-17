@@ -1,4 +1,5 @@
 import { newE2EPage, E2EPage } from '@stencil/core/testing'
+import { setHoverMedia } from '../../testing/mock-backend'
 
 /**
  * End-to-end (real headless browser): the labelled button, as a real button
@@ -175,6 +176,7 @@ describe('ezp-text-button (e2e)', () => {
 
     it('tertiary has no background until it is hovered', async () => {
       const page = await openButton('type="button" label="More" level="tertiary"')
+      await setHoverMedia(page, 'ezp-text-button', true)
 
       expect(await colours(page)).toMatchObject({
         background: 'rgba(0, 0, 0, 0)',
@@ -184,6 +186,16 @@ describe('ezp-text-button (e2e)', () => {
       await (await page.find('ezp-text-button')).hover()
 
       expect((await colours(page)).background).toBe('rgb(240, 240, 240)')
+    })
+
+    it('tertiary stays without a background on a device that cannot hover', async () => {
+      const page = await openButton('type="button" label="More" level="tertiary"')
+      await setHoverMedia(page, 'ezp-text-button', false)
+
+      // A tap leaves `:hover` set on a touch screen; the shade must not stick.
+      await (await page.find('ezp-text-button')).hover()
+
+      expect((await colours(page)).background).toBe('rgba(0, 0, 0, 0)')
     })
   })
 

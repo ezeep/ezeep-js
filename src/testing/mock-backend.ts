@@ -684,6 +684,39 @@ export async function click(page: E2EPage, selector: string): Promise<void> {
   await page.waitForChanges()
 }
 
+/**
+ * Say whether the device can hover, for the styles of one component.
+ *
+ * Hover styles sit behind `@media (hover: hover)`, and the answer is the
+ * machine's: true on a developer laptop, false on a CI runner with no mouse
+ * attached. Chromium has no switch for it (neither a launch flag nor media
+ * emulation changes it), so the condition is rewritten in the component's own
+ * stylesheet. Call it once per page; it fails when the component has no such
+ * rule, so a test cannot pass by testing nothing.
+ */
+export async function setHoverMedia(page: E2EPage, selector: string, hovers: boolean): Promise<void> {
+  const handle = await waitFor(page, selector)
+  const rewritten = await handle.evaluate((el, canHover) => {
+    const root = el.shadowRoot!
+    let count = 0
+    const visit = (rules: CSSRuleList) => {
+      for (const rule of Array.from(rules)) {
+        if (rule instanceof CSSMediaRule && /\(\s*hover\s*:\s*hover\s*\)/.test(rule.conditionText)) {
+          rule.media.mediaText = canHover ? 'all' : 'not all'
+          count++
+        } else if ('cssRules' in rule) {
+          visit((rule as CSSGroupingRule).cssRules)
+        }
+      }
+    }
+    for (const sheet of [...root.adoptedStyleSheets, ...Array.from(root.styleSheets)]) {
+      visit(sheet.cssRules)
+    }
+    return count
+  }, hovers)
+  if (rewritten === 0) throw new Error(`"${selector}" has no (hover: hover) styles to switch`)
+}
+
 let scratchDir: string | undefined
 
 /** Create real files on disk for the native file chooser. Returns their paths. */
