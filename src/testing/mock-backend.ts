@@ -98,6 +98,14 @@ export interface MockBackendOptions {
    * with any other token get the ones above.
    */
   accounts?: Record<string, MockAccount>
+  /**
+   * How many times faster the page's long timers run. Only timers of two
+   * seconds or more are touched — the status poll (2 s), the pull-print
+   * timeout (30 s) and the token refresh (30 min) — so debounces, animations
+   * and tooltips keep their real pace. `1000` turns the 10-minute polling
+   * budget into about a second.
+   */
+  clock?: number
 }
 
 export interface MockAccount {
@@ -174,6 +182,7 @@ const DEFAULTS: Required<MockBackendOptions> = {
   delay: 0,
   hostTokens: [],
   accounts: {},
+  clock: 1,
 }
 
 /**
@@ -211,6 +220,20 @@ function installMockBackend(
     configurable: true,
     get: () => window.sessionStorage,
   })
+
+  // The mock's own response delay keeps real time, however fast the page's
+  // clock is set to run below.
+  const realSetTimeout = window.setTimeout.bind(window)
+
+  if (options.clock > 1) {
+    const LONG = 2000
+    const scaled = (ms?: number) => (ms !== undefined && ms >= LONG ? ms / options.clock : ms)
+    const realInterval = window.setInterval.bind(window)
+    ;(window as any).setTimeout = (handler: TimerHandler, ms?: number, ...args: unknown[]) =>
+      realSetTimeout(handler, scaled(ms), ...args)
+    ;(window as any).setInterval = (handler: TimerHandler, ms?: number, ...args: unknown[]) =>
+      realInterval(handler, scaled(ms), ...args)
+  }
 
   if (options.signedIn) mock.refreshTokens.push(hosts.seededRefresh)
   mock.accessTokens.push(...options.hostTokens)
@@ -422,7 +445,7 @@ function installMockBackend(
             clearTimeout(timer)
             reject(aborted())
           }
-          const timer = setTimeout(() => {
+          const timer = realSetTimeout(() => {
             signal?.removeEventListener('abort', onAbort)
             resolve()
           }, mock.options.delay)
@@ -909,6 +932,13 @@ export function createFiles(...names: string[]): string[] {
     fs.writeFileSync(file, `e2e content of ${name}`)
     return file
   })
+}
+
+/** Create one scratch file of exactly `bytes` bytes, to exercise large uploads. */
+export function createFileOfSize(name: string, bytes: number): string {
+  const [file] = createFiles(name)
+  fs.writeFileSync(file, Buffer.alloc(bytes, 'e'))
+  return file
 }
 
 /** Remove the files made by `createFiles` (call from `afterAll`). */

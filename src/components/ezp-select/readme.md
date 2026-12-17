@@ -25,6 +25,21 @@
 | `selectToggle`    |  Events     | `CustomEvent<boolean>`                                                                                       |
 
 
+## Methods
+
+### `clearSelection() => Promise<void>`
+
+Go back to the placeholder. For a choice the owner turned down without
+`preSelected` ever changing: the select has already shown it by then, and
+no watcher fires to take it back.
+
+#### Returns
+
+Type: `Promise<void>`
+
+
+
+
 ## Dependencies
 
 ### Used by

@@ -6,6 +6,7 @@ import {
   click,
   currentStatus,
   expireAccessToken,
+  formBody,
   fileNames,
   getCalls,
   getStorage,
@@ -702,6 +703,234 @@ describe('ezp-printer-selection (e2e)', () => {
       // The interceptor sees that 401 too; answering it with another refresh
       // would never end.
       expect(await tokenRequests(page)).toBe(before + 1)
+    })
+  })
+
+  describe('the long timers (clock sped up a thousand times)', () => {
+    const STILL_PRINTING = [{ body: { jobstatus: 1246, jobstatusstring: 'SPOOLING' } }]
+    const PRINTED = [{ body: { jobstatus: 0, jobstatusstring: 'PRINTED' } }]
+    const TIMEOUT_TEXT =
+      'This is taking longer than expected. The job may still finish on the printer.'
+    const byUrl = {
+      trigger: 'button',
+      hidelogin: true,
+      fileurl: 'https://files.e2e.test/doc.pdf',
+      filetype: 'pdf',
+      filename: 'doc.pdf',
+    }
+
+    it('stops polling an uploaded job after ten minutes and says it may still finish', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[0]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'print-timeout')
+
+      expect(await textOf(page, `${STATUS} >>> #description`)).toBe(TIMEOUT_TEXT)
+      // 10 minutes at one status request every 2 seconds, and then no more.
+      expect((await getCalls(page, 'Status')).length).toBe(300)
+      await pause(200)
+      expect((await getCalls(page, 'Status')).length).toBe(300)
+    })
+
+    it('stops polling a job printed by URL after ten minutes, the same way', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[0]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+        attrs: byUrl,
+      })
+      await click(page, 'ezp-printing >>> #print-trigger')
+      await waitForPrintOptions(page)
+
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'print-timeout')
+
+      expect(await textOf(page, `${STATUS} >>> #description`)).toBe(TIMEOUT_TEXT)
+      expect((await getCalls(page, 'Status')).length).toBe(300)
+    })
+
+    it('lets the user print again after the timeout', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[0]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'print-timeout')
+
+      await updateBackend(page, { statusResponses: PRINTED })
+      await clickStatusAction(page, 'primary')
+      await waitForInstance(page, 'ezp-status', 'print-success')
+
+      expect((await getCalls(page, 'Print')).length).toBe(2)
+    })
+
+    it('closing the timeout message ends the flow', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[0]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      const finished = await page.spyOnEvent('printFinished')
+      await goToPrintOptions(page)
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'print-timeout')
+
+      await clickStatusAction(page, 'secondary')
+      await page.waitForChanges()
+
+      expect(await page.$(OPTIONS)).toBeNull()
+      expect(finished).toHaveReceivedEventTimes(1)
+    })
+
+    it('gives up on a pull-print queue after thirty seconds, and stays on that message', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[2]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+      expect(await textOf(page, `${STATUS} >>> #description`)).toBe('Print failed')
+
+      // The job is no longer asked about, and the card the user is reading
+      // stays as it is.
+      await pause(200)
+      const asked = (await getCalls(page, 'Status')).length
+      await pause(400)
+      expect((await getCalls(page, 'Status')).length).toBe(asked)
+      expect(asked).toBeLessThan(300)
+      expect(await currentStatus(page)).toBe('hub-driver-error')
+    })
+
+    it('does not send a file to the printer that was still uploading at the timeout', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[2]],
+        statusResponses: PRINTED,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+      // Every answer takes longer than the thirty (sped-up) seconds.
+      await updateBackend(page, { delay: 150 })
+
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+      await updateBackend(page, { delay: 0 })
+      await pause(600)
+      // The upload came through after the user was told it failed: no job.
+      expect((await getCalls(page, 'Print')).length).toBe(0)
+
+      // So trying again prints the file once, not twice.
+      await clickStatusAction(page, 'primary')
+      await waitForInstance(page, 'ezp-status', 'print-success')
+      await pause(300)
+      expect((await getCalls(page, 'Print')).length).toBe(1)
+    })
+
+    it('a retry after the queue timeout is not disturbed by the first attempt', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[2]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+
+      // The queue recovers; the first attempt's polling is still under way.
+      await updateBackend(page, { statusResponses: PRINTED })
+      await clickStatusAction(page, 'primary')
+      await waitForInstance(page, 'ezp-status', 'print-success')
+      await pause(300)
+      expect(await currentStatus(page)).toBe('print-success')
+
+      // Closing the result leaves no second card behind it.
+      const finished = await page.spyOnEvent('printFinished')
+      await clickStatusAction(page, 'primary')
+      await page.waitForChanges()
+      expect(await page.$(OPTIONS)).toBeNull()
+      expect(finished).toHaveReceivedEventTimes(1)
+    })
+
+    it('a retry with several files does not count the first attempt’s file as its own', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        printers: [PRINTERS[2]],
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page, 'a.pdf', 'b.pdf')
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+
+      // The first attempt is still waiting on its first file when the queue
+      // recovers and the user tries again.
+      await updateBackend(page, { statusResponses: PRINTED })
+      await clickStatusAction(page, 'primary')
+      await waitForInstance(page, 'ezp-status', 'print-success')
+      await pause(300)
+
+      expect(await textOf(page, `${STATUS} >>> #description`)).toBe(
+        'Ready to be released. (2 files)',
+      )
+      // And the abandoned attempt sent nothing more: one job per file, twice
+      // over at most would be four; it stopped after its first.
+      expect((await getCalls(page, 'Print')).length).toBe(3)
+    })
+
+    it('remembers the printer of a queue job that ran into the timeout', async () => {
+      const page = await openPrinting({
+        signedIn: true,
+        statusResponses: STILL_PRINTING,
+        clock: 1000,
+      })
+      await goToPrintOptions(page)
+      await pickOption(page, SELECT.printer, PRINTERS[2].name)
+      await click(page, `${OPTIONS} >>> #print`)
+      await waitForInstance(page, 'ezp-status', 'hub-driver-error')
+
+      // The job may still come out, so this was a print like any other.
+      const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }))
+      expect(stored).toContain(PRINTERS[2].id)
+    })
+
+    it('renews the token every thirty minutes, until the component leaves the page', async () => {
+      // 30 minutes pass in 180 ms.
+      const page = await openPrinting({ signedIn: true, clock: 10000 })
+
+      await waitForCall(page, 'AccessToken', 4)
+      const refreshes = (await getCalls(page, 'AccessToken')).map(formBody)
+      expect(refreshes.every((form) => form.grant_type === 'refresh_token')).toBe(true)
+      // Each one spends the token the one before it returned.
+      expect(refreshes.slice(0, 4).map((form) => form.refresh_token)).toEqual([
+        'refresh-token-0',
+        'refresh-token-1',
+        'refresh-token-2',
+        'refresh-token-3',
+      ])
+
+      await page.evaluate(() => {
+        document.querySelector('ezp-printing')!.replaceWith(document.createElement('div'))
+      })
+      await pause(100)
+      const afterLeaving = (await getCalls(page, 'AccessToken')).length
+      await pause(700)
+      expect((await getCalls(page, 'AccessToken')).length).toBe(afterLeaving)
     })
   })
 

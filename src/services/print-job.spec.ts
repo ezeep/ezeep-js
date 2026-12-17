@@ -2,6 +2,7 @@ import {
   fileExtension,
   waitForJobCompletion,
   uploadAndPrintFile,
+  PrintAbandonedError,
   PrintApi,
   PrintJobContext,
 } from './print-job'
@@ -74,6 +75,70 @@ describe('waitForJobCompletion', () => {
     const getStatus = jest.fn().mockResolvedValue({ jobstatus: 1246 }) // never leaves processing
     await expect(waitForJobCompletion(getStatus, false, 0, 5)).rejects.toThrow('timed out')
     expect(getStatus).toHaveBeenCalledTimes(5)
+  })
+})
+
+describe('giving up on a job', () => {
+  it('stops polling once the caller has given up', async () => {
+    let wanted = true
+    const getStatus = jest.fn().mockImplementation(async () => {
+      if (getStatus.mock.calls.length === 3) wanted = false
+      return { jobstatus: 1246 } // processing, forever
+    })
+
+    await expect(waitForJobCompletion(getStatus, true, 0, 300, () => wanted)).rejects.toThrow(
+      PrintAbandonedError,
+    )
+    expect(getStatus).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not submit a job given up on while its file was uploading', async () => {
+    let wanted = true
+    const service = mockService({
+      uploadBlobFiles: jest.fn().mockImplementation(async () => {
+        wanted = false // the timeout fires during the upload
+        return { _response: { status: 201 } }
+      }),
+    })
+    const onUploading = jest.fn()
+
+    await expect(
+      uploadAndPrintFile({ ...context(service, true), shouldContinue: () => wanted }, aFile(), {
+        onUploading,
+      }),
+    ).rejects.toThrow(PrintAbandonedError)
+
+    expect(service.printByFileID).not.toHaveBeenCalled()
+    expect(service.getPrintStatus).not.toHaveBeenCalled()
+    expect(onUploading).toHaveBeenLastCalledWith(false)
+  })
+
+  it('does not upload a file given up on while the upload was being prepared', async () => {
+    const service = mockService()
+
+    await expect(
+      uploadAndPrintFile({ ...context(service), shouldContinue: () => false }, aFile()),
+    ).rejects.toThrow(PrintAbandonedError)
+
+    expect(service.uploadBlobFiles).not.toHaveBeenCalled()
+    expect(service.printByFileID).not.toHaveBeenCalled()
+  })
+
+  it('a job already submitted is only no longer watched', async () => {
+    let wanted = true
+    const service = mockService({
+      printByFileID: jest.fn().mockImplementation(async () => {
+        wanted = false
+        return { jobid: 'j1' }
+      }),
+    })
+
+    await expect(
+      uploadAndPrintFile({ ...context(service, true), shouldContinue: () => wanted }, aFile()),
+    ).rejects.toThrow(PrintAbandonedError)
+
+    expect(service.printByFileID).toHaveBeenCalledTimes(1)
+    expect(service.getPrintStatus).not.toHaveBeenCalled()
   })
 })
 

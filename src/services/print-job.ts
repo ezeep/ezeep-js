@@ -33,23 +33,34 @@ export function fileExtension(filename: string): string {
   return ext ? ext.toLowerCase() : ''
 }
 
+/** Thrown when the caller no longer wants the job: nothing went wrong with it. */
+export class PrintAbandonedError extends Error {
+  constructor() {
+    super('Print attempt abandoned')
+    this.name = 'PrintAbandonedError'
+  }
+}
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 /**
  * Poll the print status until the job reaches a terminal state. Resolves on
  * success; throws on failure, a hub-driver error, or when the polling budget is
  * exhausted (so a stuck job fails instead of polling forever). Unknown statuses
- * are treated as failures for safety.
+ * are treated as failures for safety. Stops asking, with a
+ * `PrintAbandonedError`, once `shouldContinue` says the caller has given up.
  */
 export async function waitForJobCompletion(
   getStatus: () => Promise<JobStatusResponse>,
   isQueue: boolean,
   pollIntervalMs: number = POLL_INTERVAL_MS,
   maxAttempts: number = MAX_POLL_ATTEMPTS,
+  shouldContinue: () => boolean = () => true,
 ): Promise<void> {
   let attempts = 0
   // eslint-disable-next-line no-constant-condition
   while (true) {
+    if (!shouldContinue()) throw new PrintAbandonedError()
     const data = await getStatus()
     attempts++
     const outcome = classifyJobStatus(data.jobstatus, isQueue)
@@ -76,6 +87,13 @@ export interface PrintJobContext {
   isQueue: boolean
   properties: PrinterProperties
   pollIntervalMs?: number
+  /**
+   * Asked before each step that sends something. Once it answers `false` the
+   * job is not submitted (if it has not been yet) and its status is no longer
+   * polled; the call rejects with a `PrintAbandonedError`. A job that is
+   * already with the printer cannot be taken back.
+   */
+  shouldContinue?: () => boolean
 }
 
 /** Progress hooks so a UI can reflect the prepare/upload/job stages. */
@@ -95,9 +113,15 @@ export async function uploadAndPrintFile(
   file: File,
   hooks: PrintJobHooks = {},
 ): Promise<void> {
+  const shouldContinue = ctx.shouldContinue ?? (() => true)
+  const stopIfAbandoned = () => {
+    if (!shouldContinue()) throw new PrintAbandonedError()
+  }
+
   hooks.onPreparing?.(true)
   const response = await ctx.service.prepareFileUpload(ctx.accessToken)
   hooks.onPreparing?.(false)
+  stopIfAbandoned()
 
   const fileid = response.fileid
   const sasUri = response.sasUri
@@ -121,6 +145,9 @@ export async function uploadAndPrintFile(
     }
     uploadDone()
 
+    // The last point at which giving up costs nothing: after this the job is
+    // with the printer, and a retry would print it a second time.
+    stopIfAbandoned()
     const data = await ctx.service.printByFileID(
       ctx.accessToken,
       fileid,
@@ -141,7 +168,13 @@ export async function uploadAndPrintFile(
     }
 
     hooks.onJobId?.(data.jobid)
-    await waitForJobCompletion(() => ctx.service.getPrintStatus(), ctx.isQueue, ctx.pollIntervalMs)
+    await waitForJobCompletion(
+      () => ctx.service.getPrintStatus(),
+      ctx.isQueue,
+      ctx.pollIntervalMs,
+      MAX_POLL_ATTEMPTS,
+      shouldContinue,
+    )
   } finally {
     uploadDone()
   }
